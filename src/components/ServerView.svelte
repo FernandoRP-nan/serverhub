@@ -1,18 +1,19 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { run, isActive, providerOf, repair, sharedStatus, startServer, sharing, cloudStatus, isCloud } from "../lib/store.svelte";
+  import { run, isActive, providerOf, repair, sharedStatus, startServer, sharing, cloudStatus, isCloud, canLeave } from "../lib/store.svelte";
   import { STATUS_LABEL, type InstanceInfo } from "../lib/types";
   import StatusDot from "./StatusDot.svelte";
   import ConsoleTab from "./ConsoleTab.svelte";
-  import SettingsTab from "./SettingsTab.svelte";
-  import FilesTab from "./FilesTab.svelte";
+  import ConfigEditor from "./ConfigEditor.svelte";
   import VersionTab from "./VersionTab.svelte";
   import FriendsTab from "./FriendsTab.svelte";
+  import JoinCard from "./JoinCard.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "settings" | "files" | "version" | "friends";
+  type Tab = "console" | "server" | "world" | "version" | "friends";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["settings", "Ajustes"], ["files", "Archivos"], ["version", "Versión"], ["friends", "Amigos"]];
+  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["version", "Versión"], ["friends", "Amigos"]]
+  const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
   const cloudMode = $derived(isCloud(inst));
@@ -74,6 +75,12 @@
     </div>
   {/each}
 
+  {#if inst.status === "running"}
+    <div class="joinwrap"><JoinCard {inst} mode="host" compact /></div>
+  {:else if hostOther && cs?.host?.info && !active}
+    <div class="joinwrap"><JoinCard {inst} mode="guest" info={cs.host.info} compact /></div>
+  {/if}
+
   {#if startMsg}
     <div class="banner info" role="status"><div class="msg">{startMsg}</div></div>
   {/if}
@@ -104,7 +111,7 @@
   {#if ss && ss.conflicts.length}
     <div class="banner info" role="status">
       <div class="msg">Hay {ss.conflicts.length} archivo(s) en conflicto de sincronización. Revísalos en la pestaña Amigos.</div>
-      <button onclick={() => (tab = "friends")}>Ver</button>
+      <button onclick={() => goTab("friends")}>Ver</button>
     </div>
   {/if}
 
@@ -129,15 +136,15 @@
 
   <nav>
     {#each tabs as [k, label]}
-      <button class="tab" class:on={tab === k} onclick={() => (tab = k)}>{label}</button>
+      <button class="tab" class:on={tab === k} onclick={() => goTab(k)}>{label}</button>
     {/each}
   </nav>
 
   <div class="body">
     {#key inst.id}
       {#if tab === "console"}<ConsoleTab {inst} />
-      {:else if tab === "settings"}<SettingsTab {inst} />
-      {:else if tab === "files"}<FilesTab {inst} />
+      {:else if tab === "server"}<ConfigEditor {inst} docId="server" local />
+      {:else if tab === "world"}<ConfigEditor {inst} docId="world" />
       {:else if tab === "friends"}<FriendsTab {inst} />
       {:else}<VersionTab {inst} />{/if}
     {/key}
@@ -158,6 +165,7 @@
   .pill.friends { color: var(--dim); font-weight: 500; }
   .banner.okb { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
   .actions { flex: none; }
+  .joinwrap { margin: 0 22px 8px; }
   .bar { height: 5px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 6px; }
   .bar div { height: 100%; background: var(--accent); transition: width .2s; }
   .banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; margin: 0 22px 8px;

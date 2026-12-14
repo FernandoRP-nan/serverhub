@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 pub const HEAD_KEY: &str = "head.json";
 pub const LOCK_KEY: &str = "lock.json";
+pub const MEMBERS_PREFIX: &str = "members/";
 /// Tamaño objetivo de cada paquete (bytes comprimidos).
 pub const PACK_TARGET: usize = 32 * 1024 * 1024;
 pub const ZSTD_LEVEL: i32 = 3;
@@ -69,6 +70,9 @@ pub struct CloudLock {
     pub host_name: String,
     pub started_at: DateTime<Utc>,
     pub heartbeat_at: DateTime<Utc>,
+    /// Cómo unirse al servidor mientras corre (los `lock.json` antiguos no lo traen).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_info: Option<crate::hostinfo::HostInfo>,
 }
 
 pub fn encode_manifest(m: &Manifest) -> Result<Vec<u8>, String> {

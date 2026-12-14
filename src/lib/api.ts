@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CloudInput, CloudStatus, TestReport, VersionInfo,
-  ConfigFile, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
+  CloudInput, CloudStatus, HostInfo, TestReport, VersionInfo,
+  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
 } from "./types";
 
@@ -23,6 +23,9 @@ export const api = {
   readConfigFile: (id: string, fileId: string) => invoke<string>("read_config_file", { id, fileId }),
   writeConfigFile: (id: string, fileId: string, content: string) =>
     invoke<void>("write_config_file", { id, fileId, content }),
+  getConfigSchema: (id: string) => invoke<ConfigDoc[]>("get_config_schema", { id }),
+  saveConfigChanges: (id: string, docId: string, changes: Record<string, FieldValue>) =>
+    invoke<void>("save_config_changes", { id, docId, changes }),
   changeBranch: (id: string, branch: string) => invoke<InstanceInfo>("change_branch", { id, branch }),
   updateInstallation: (id: string, validate = false) => invoke<void>("update_installation", { id, validate }),
   repairInstallation: (id: string) => invoke<void>("repair_installation", { id }),
@@ -63,6 +66,10 @@ export const api = {
   cloudUploadWorld: (id: string) => invoke<void>("cloud_upload_world", { id }),
   cloudRetryPush: (id: string) => invoke<void>("cloud_retry_push", { id }),
   cloudListVersions: (id: string) => invoke<VersionInfo[]>("cloud_list_versions", { id }),
+  cloudRefreshMembers: (id: string) => invoke<CloudStatus[]>("cloud_refresh_members", { id }),
+  cloudRemoveMember: (id: string, deviceId: string) => invoke<void>("cloud_remove_member", { id, deviceId }),
+  cloudForceRelease: (id: string) => invoke<void>("cloud_force_release", { id }),
+  getHostInfo: (id: string, withPublicIp: boolean) => invoke<HostInfo | null>("get_host_info", { id, withPublicIp }),
   cloudRestore: (id: string, generation: number) => invoke<void>("cloud_restore", { id, generation }),
 };
 

@@ -54,7 +54,7 @@ pub async fn acquire(
     allow_stale: bool,
     atomic: bool,
 ) -> Result<Acquire, CloudError> {
-    let fresh = CloudLock { host_device_id: my_id.into(), host_name: my_name.into(), started_at: now, heartbeat_at: now };
+    let fresh = CloudLock { host_device_id: my_id.into(), host_name: my_name.into(), started_at: now, heartbeat_at: now, host_info: None };
     // Hasta 3 vueltas por si alguien libera o toma el bloqueo entre medias.
     for _ in 0..3 {
         let cur = read_lock(store).await?;
@@ -150,6 +150,40 @@ pub async fn release(store: &dyn CloudStore, etag: &str) -> Result<bool, CloudEr
     store.delete_if_match(LOCK_KEY, etag).await
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Forced {
+    Released,
+    /// No había bloqueo.
+    NotHeld,
+    /// No se permite (mensaje para el usuario).
+    Denied(String),
+}
+
+/// Libera el bloqueo a mano: el nuestro de una sesión anterior (si aquí no hay servidor ni subida pendiente)
+/// o, solo el dueño, uno abandonado (más de 3 min sin latir).
+pub async fn force_release(store: &dyn CloudStore, my_id: &str, is_owner: bool, active_here: bool, now: DateTime<Utc>) -> Result<Forced, CloudError> {
+    let Some((l, etag)) = read_lock(store).await? else { return Ok(Forced::NotHeld) };
+    let mine = l.host_device_id == my_id;
+    if mine && active_here {
+        return Ok(Forced::Denied("Este PC está usando el servidor ahora mismo".into()));
+    }
+    let stale = matches!(decide(Some(&l), my_id, now), LockDecision::Stale { .. });
+    if mine || (is_owner && stale) {
+        store.delete_if_match(LOCK_KEY, &etag).await?;
+        return Ok(Forced::Released);
+    }
+    Ok(Forced::Denied(if is_owner {
+        format!("{} sigue conectado; solo se puede forzar si lleva más de 3 minutos sin señal", l.host_name)
+    } else {
+        "Solo quien creó el grupo puede forzar la liberación de un servidor abandonado".into()
+    }))
+}
+
+/// Qué hacer cuando el proceso termina: si nunca llegó a estar listo no hay nada nuevo que subir.
+pub fn push_needed(reached_running: bool) -> bool {
+    reached_running
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,11 +196,23 @@ mod tests {
 
     #[test]
     fn decisions_with_injected_time() {
-        let l = CloudLock { host_device_id: "A".into(), host_name: "Ana".into(), started_at: t(0), heartbeat_at: t(100) };
+        let l = CloudLock { host_device_id: "A".into(), host_name: "Ana".into(), started_at: t(0), heartbeat_at: t(100), host_info: None };
         assert_eq!(decide(None, "B", t(0)), LockDecision::Free);
         assert_eq!(decide(Some(&l), "A", t(9999)), LockDecision::Ours);
         assert!(matches!(decide(Some(&l), "B", t(280)), LockDecision::HeldByOther { .. }));
         assert!(matches!(decide(Some(&l), "B", t(281)), LockDecision::Stale { .. }));
+    }
+
+    #[test]
+    fn old_lock_json_without_host_info_parses() {
+        let old = r#"{"host_device_id":"A","host_name":"Ana","started_at":"2026-01-01T10:00:00Z","heartbeat_at":"2026-01-01T10:01:00Z"}"#;
+        let l: CloudLock = serde_json::from_str(old).unwrap();
+        assert!(l.host_info.is_none());
+        // y sin información tampoco se escribe el campo
+        assert!(!serde_json::to_string(&l).unwrap().contains("host_info"));
+        let with = r#"{"host_device_id":"A","host_name":"Ana","started_at":"2026-01-01T10:00:00Z","heartbeat_at":"2026-01-01T10:01:00Z","host_info":{"port":16261,"publicIp":"1.2.3.4","extra":1}}"#;
+        let l: CloudLock = serde_json::from_str(with).unwrap();
+        assert_eq!(l.host_info.unwrap().public_ip.as_deref(), Some("1.2.3.4"));
     }
 
     #[tokio::test]
@@ -213,6 +259,36 @@ mod tests {
             }
         }
         assert_eq!(wins, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_start_releases_lock_without_pushing() {
+        use crate::cloud::repo::HEAD_KEY;
+        let s = MemStore::default();
+        let Acquire::Acquired { etag, .. } = acquire(&s, "A", "Ana", t(0), false, true).await.unwrap() else { panic!() };
+        assert!(!push_needed(false) && push_needed(true));
+        // arranque fallido: solo se libera, sin tocar el mundo
+        assert!(release(&s, &etag).await.unwrap());
+        assert!(read_lock(&s).await.unwrap().is_none());
+        assert!(s.get(HEAD_KEY, None).await.is_err(), "no se escribió ninguna versión");
+        // otro puede arrancar enseguida
+        assert!(matches!(acquire(&s, "B", "Beto", t(5), false, true).await.unwrap(), Acquire::Acquired { .. }));
+    }
+
+    #[tokio::test]
+    async fn force_release_rules() {
+        let s = MemStore::default();
+        assert_eq!(force_release(&s, "A", true, false, t(0)).await.unwrap(), Forced::NotHeld);
+        // candado nuestro de una sesión anterior
+        acquire(&s, "A", "Ana", t(0), false, true).await.unwrap();
+        assert!(matches!(force_release(&s, "A", false, true, t(10)).await.unwrap(), Forced::Denied(_)));
+        assert_eq!(force_release(&s, "A", false, false, t(10)).await.unwrap(), Forced::Released);
+        // de otro: reciente = no; abandonado = solo el dueño
+        acquire(&s, "B", "Beto", t(0), false, true).await.unwrap();
+        assert!(matches!(force_release(&s, "A", true, false, t(100)).await.unwrap(), Forced::Denied(_)));
+        assert!(matches!(force_release(&s, "A", false, false, t(500)).await.unwrap(), Forced::Denied(_)));
+        assert_eq!(force_release(&s, "A", true, false, t(500)).await.unwrap(), Forced::Released);
+        assert!(read_lock(&s).await.unwrap().is_none());
     }
 
     #[tokio::test]

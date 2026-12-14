@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { api } from "../lib/api";
   import { run, sharing, cloudStatus, toast, refresh, ago } from "../lib/store.svelte";
   import CloudForm from "./CloudForm.svelte";
-  import type { CloudInput, InstanceInfo, TestReport, VersionInfo } from "../lib/types";
+  import JoinCard from "./JoinCard.svelte";
+  import type { CloudInput, InstanceInfo, MemberView, TestReport, VersionInfo } from "../lib/types";
 
   let { inst }: { inst: InstanceInfo } = $props();
   const sh = $derived(inst.shared ?? null);
@@ -26,8 +28,28 @@
     try { await navigator.clipboard.writeText(code); toast("Código copiado", "ok"); }
     catch { toast("No se pudo copiar: selecciona el texto y cópialo a mano"); }
   };
-  let ip = $state("");
-  const showIp = async () => { ip = (await run(api.getPublicIp)) ?? ""; };
+  // miembros: se actualizan cada minuto mientras esta pestaña está abierta
+  onMount(() => {
+    const t = () => api.cloudRefreshMembers(inst.id).catch(() => {});
+    t();
+    const h = setInterval(t, 60_000);
+    return () => clearInterval(h);
+  });
+  const statusText = (m: MemberView) =>
+    m.status === "hosting" ? "Hospedando" : m.status === "online" ? "En línea" : `Desconectado · visto ${ago(m.lastSeen)}`;
+  const removeMember = async (m: MemberView) => {
+    if (!confirm(`Quitar a ${m.name} de la lista de miembros?\n\nNo le quita el acceso a la nube: para quitar acceso de verdad, crea un token nuevo en Cloudflare y comparte un código nuevo.`)) return;
+    await run(() => api.cloudRemoveMember(inst.id, m.deviceId), `${m.name} quitado de la lista`);
+    await api.cloudRefreshMembers(inst.id).catch(() => {});
+  };
+  const forceRelease = async (msg: string) => {
+    if (!confirm(msg)) return;
+    busy = true;
+    await run(() => api.cloudForceRelease(inst.id), "Servidor liberado");
+    busy = false;
+  };
+  const staleOther = $derived(!!cs?.host && !cs.host.isMe && cs.host.stale);
+  const oldOwn = $derived(!!cs?.host?.isMe && !cs.hosting && !running);
 
   const upload = async () => {
     busy = true;
@@ -83,6 +105,7 @@
         <span class="dim">Estado</span>
         <span>
           {#if cs.host && !cs.host.isMe}Hospedado por <b>{cs.host.name}</b> desde {hhmm(cs.host.startedAt)}{cs.host.stale ? " (sin señal reciente)" : ""}
+          {:else if oldOwn}Quedó reservado a tu nombre de una sesión anterior
           {:else if cs.hosting || cs.host?.isMe}Lo tienes prendido tú
           {:else}Libre: cualquiera del grupo puede prenderlo{/if}
         </span>
@@ -109,10 +132,42 @@
       {/if}
       <div class="row">
         <button class="ghost" onclick={check}>Comprobar ahora</button>
+        {#if oldOwn}
+          <button onclick={() => forceRelease("Se liberará el servidor que quedó reservado a tu nombre. ¿Continuar?")} disabled={busy}>Liberar candado</button>
+        {/if}
+        {#if owner && staleOther}
+          <button onclick={() => forceRelease(`${cs.host?.name} lleva más de 3 minutos sin señal. Si lo liberas podrías perder los cambios que no llegó a subir. ¿Forzar la liberación?`)} disabled={busy}>Forzar liberación</button>
+        {/if}
         {#if owner && !cs.remote && !working}
           <button class="primary" onclick={upload} disabled={busy || running}>Subir mundo a la nube</button>
         {/if}
       </div>
+    </div>
+
+    <div class="card">
+      <h3>Miembros del grupo</h3>
+      {#if cs.removed}
+        <div class="notice small">El dueño te quitó de la lista de miembros. Puedes seguir usando la nube mientras tu código funcione.</div>
+      {/if}
+      {#if cs.members.length}
+        <ul class="members">
+          {#each cs.members as m (m.deviceId)}
+            <li>
+              <span class="dot {m.status}"></span>
+              <b>{m.name}</b>
+              {#if m.isMe}<span class="tag">Tú</span>{/if}
+              {#if m.role === "owner"}<span class="tag owner">Dueño</span>{/if}
+              <span class="dim small">{statusText(m)}</span>
+              <span class="grow"></span>
+              {#if m.upToDate !== null}<span class="small {m.upToDate ? 'ok' : 'warnt'}">{m.upToDate ? "Al día" : "Versión vieja"}</span>{/if}
+              {#if owner && !m.isMe}<button class="ghost" onclick={() => removeMember(m)}>Quitar</button>{/if}
+            </li>
+          {/each}
+        </ul>
+        {#if owner}<span class="hint">«Quitar» solo la borra de esta lista. Para quitar acceso de verdad, crea un token nuevo en Cloudflare y comparte un código nuevo (en «Credenciales de la nube» de abajo).</span>{/if}
+      {:else}
+        <p class="dim">Cargando miembros…</p>
+      {/if}
     </div>
 
     {#if owner}
@@ -170,15 +225,14 @@
       {/if}
     </div>
 
-    <div class="card">
-      <h3>Cómo se conectan los jugadores</h3>
-      <p class="dim">Quien prenda el servidor comparte su IP pública y el puerto <b class="mono">{inst.ports[0] ?? 16261}</b>
-        (o invita desde Steam como siempre).</p>
-      <div class="row">
-        <button class="ghost" onclick={showIp}>Mostrar mi IP</button>
-        {#if ip}<span class="mono">{ip}:{inst.ports[0] ?? 16261}</span>{/if}
-      </div>
-    </div>
+    {#if cs.host && !cs.host.isMe && cs.host.info}
+      <JoinCard {inst} mode="guest" info={cs.host.info} />
+    {:else if cs.host && !cs.host.isMe}
+      <div class="card"><h3>Cómo unirse</h3>
+        <p class="dim">{cs.host.name} está prendiendo el servidor; los datos de conexión aparecerán aquí cuando esté listo.</p></div>
+    {:else}
+      <JoinCard {inst} mode="host" />
+    {/if}
 
     <div><button class="danger" onclick={leave} disabled={busy || locked}>{owner ? "Dejar de compartir" : "Salir del grupo"}</button></div>
   {/if}
@@ -195,4 +249,12 @@
   textarea { width: 100%; resize: none; background: #0f1215; border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 9px; word-break: break-all; }
   .vers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .vers li { display: flex; align-items: center; gap: 8px; }
+  .members { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .members li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--off); flex: none; }
+  .dot.online { background: var(--ok); }
+  .dot.hosting { background: var(--accent); }
+  .tag { font-size: 10.5px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--dim); }
+  .tag.owner { color: var(--accent); border-color: var(--accent); }
+  .ok { color: var(--ok); } .warnt { color: var(--warn); }
 </style>

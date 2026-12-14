@@ -1,6 +1,6 @@
 [package]
 name = "serverhub"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -33,6 +33,8 @@ async-trait = "0.1"
 base64 = "0.22"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.4.0"
+sysinfo = { version = "0.36", default-features = false, features = ["system"] }
+if-addrs = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

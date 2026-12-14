@@ -112,7 +112,20 @@ export async function refreshOne(id: string) {
   else app.instances.push(info);
 }
 
-export function select(id: string) { app.selectedId = id; }
+/** Hay cambios sin guardar en un editor de ajustes. */
+export const editing = $state({ dirty: false });
+/** Pide confirmación si se va a abandonar un editor con cambios sin guardar. */
+export function canLeave(): boolean {
+  if (!editing.dirty) return true;
+  if (!confirm("Hay cambios sin guardar. ¿Descartarlos?")) return false;
+  editing.dirty = false;
+  return true;
+}
+
+export function select(id: string) {
+  if (id !== app.selectedId && !canLeave()) return;
+  app.selectedId = id;
+}
 export const openDialog = (d: Dialog) => { app.dialog = d; };
 export const closeDialog = () => { app.dialog = null; };
 

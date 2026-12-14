@@ -1,7 +1,10 @@
 mod cloud;
+mod config;
 mod commands;
+mod hostinfo;
 mod import;
 mod logfile;
+mod memory;
 mod models;
 mod orphan;
 mod process;
@@ -143,6 +146,8 @@ pub fn run() {
             commands::list_config_files,
             commands::read_config_file,
             commands::write_config_file,
+            commands::get_config_schema,
+            commands::save_config_changes,
             commands::change_branch,
             commands::update_installation,
             commands::check_updates,
@@ -182,6 +187,10 @@ pub fn run() {
             cloud::cloud_retry_push,
             cloud::cloud_list_versions,
             cloud::cloud_restore,
+            cloud::cloud_refresh_members,
+            cloud::cloud_remove_member,
+            cloud::cloud_force_release,
+            commands::get_host_info,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

@@ -51,6 +51,12 @@ pub struct InstanceInfo {
     pub reattached: bool,
     /// Argumentos extra con comillas estilo shell, para mostrar en el campo de texto.
     pub extra_args_text: String,
+    /// RAM total de este PC (GB).
+    pub total_ram_gb: u32,
+    /// Memoria que se usaría en "Automático" (GB).
+    pub auto_memory_gb: u32,
+    /// Memoria (-Xmx) que se pasará realmente al arrancar (GB).
+    pub effective_memory_gb: u32,
 }
 
 #[derive(Deserialize, Default)]
@@ -59,6 +65,9 @@ pub struct InstancePatch {
     pub admin_password: Option<String>,
     pub auto_update_on_start: Option<bool>,
     pub extra_args: Option<Vec<String>>,
+    /// Memoria del servidor en GB para este PC; 0 = automática.
+    pub memory_gb: Option<u32>,
+    pub use_official_script: Option<bool>,
 }
 
 // ---------- helpers ----------
@@ -84,6 +93,9 @@ fn info(s: &AppState, cfg: &Config, inst: &ServerInstance) -> Res<InstanceInfo> 
         failure: s.procs.failure(&inst.id),
         reattached: s.procs.is_reattached(&inst.id),
         extra_args_text: join_args(&inst.extra_args),
+        total_ram_gb: crate::memory::total_gb(crate::memory::total_bytes()),
+        auto_memory_gb: crate::memory::auto_gb(crate::memory::total_bytes()),
+        effective_memory_gb: crate::memory::effective_gb(inst.memory_gb, crate::memory::total_bytes()),
     })
 }
 
@@ -278,6 +290,8 @@ pub fn create_instance(
                 admin_password: util::random_password(),
                 auto_update_on_start: true,
                 extra_args: vec![],
+                memory_gb: None,
+                use_official_script: false,
                 created_at: chrono::Utc::now(),
                 shared: None,
             };
@@ -385,6 +399,12 @@ pub fn update_instance_settings(s: State<'_, AppState>, id: String, patch: Insta
         if let Some(v) = patch.extra_args {
             i.extra_args = v;
         }
+        if let Some(v) = patch.memory_gb {
+            i.memory_gb = if v == 0 { None } else { Some(v) };
+        }
+        if let Some(v) = patch.use_official_script {
+            i.use_official_script = v;
+        }
         Ok(())
     })
 }
@@ -400,6 +420,14 @@ pub fn set_settings(s: State<'_, AppState>, id: String, values: HashMap<String, 
     ensure_stopped(&s, &id)?;
     let inst = s.store.read(|c| c.instance(&id).cloned())?;
     providers::write_settings(provider(&s, &inst.provider)?, &inst, &values)
+}
+
+/// Datos para que otros se unan a este servidor (IP pública solo si se pide).
+#[tauri::command]
+pub async fn get_host_info(s: State<'_, AppState>, id: String, with_public_ip: bool) -> Res<Option<crate::hostinfo::HostInfo>> {
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    let p = provider(&s, &inst.provider)?;
+    Ok(crate::hostinfo::collect(p, &inst, &s.sync.device_name(), with_public_ip).await)
 }
 
 #[tauri::command]
@@ -437,6 +465,39 @@ pub fn write_config_file(
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     std::fs::write(&f.path, content).map_err(|e| e.to_string())
+}
+
+/// Esquema del editor visual (Servidor y Mundo).
+#[tauri::command]
+pub fn get_config_schema(s: State<'_, AppState>, id: String) -> Res<Vec<crate::config::ConfigDoc>> {
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    Ok(provider(&s, &inst.provider)?.config_schema(&inst))
+}
+
+/// Guarda cambios `ruta -> valor` del editor visual. En grupos con nube toma el bloqueo,
+/// pone el mundo al día, aplica y sube una versión nueva.
+#[tauri::command]
+pub async fn save_config_changes(
+    s: State<'_, AppState>,
+    id: String,
+    doc_id: String,
+    changes: HashMap<String, serde_json::Value>,
+) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    let p = provider(&s, &inst.provider)?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    p.apply_config_changes(&inst, &doc_id, &changes, false)?;
+    if crate::cloud::manager::is_cloud(&inst) {
+        let inst2 = inst.clone();
+        s.cloud
+            .edit_config(&id, || p.apply_config_changes(&inst2, &doc_id, &changes, true))
+            .await
+    } else {
+        p.apply_config_changes(&inst, &doc_id, &changes, true)
+    }
 }
 
 fn move_to_branch(s: &AppState, id: &str, branch: &str) -> Res<()> {

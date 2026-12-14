@@ -26,6 +26,20 @@ impl Zomboid {
             .join(format!("{}.ini", inst.server_name))
     }
 
+    pub fn parse_connection(content: &str) -> ConnectionInfo {
+        ConnectionInfo {
+            port: Self::port_from_ini(content, "DefaultPort", DEFAULT_PORT),
+            udp_port: Self::port_from_ini(content, "UDPPort", DEFAULT_UDP),
+            password: ini::get(content, "Password").unwrap_or_default(),
+            public_name: ini::get(content, "PublicName").unwrap_or_default(),
+            upnp: ini::get(content, "UPnP").and_then(|v| match v.to_ascii_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }),
+        }
+    }
+
     fn port_from_ini(content: &str, key: &str, default: u16) -> u16 {
         ini::get(content, key)
             .and_then(|v| v.parse().ok())
@@ -57,6 +71,25 @@ impl GameProvider for Zomboid {
     }
 
     fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> LaunchSpec {
+        let total = crate::memory::total_bytes();
+        let gb = crate::memory::effective_gb(inst.memory_gb, total);
+        let java = install.path.join("jre64").join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
+        if !inst.use_official_script && java.is_file() {
+            let spec = if cfg!(windows) {
+                fs::read_to_string(install.path.join("StartServer64.bat")).ok().and_then(|b| parse_bat(&b))
+            } else {
+                fs::read_to_string(install.path.join("ProjectZomboid64.json")).ok().and_then(|j| parse_json(&j))
+            }
+            .unwrap_or_else(|| default_java_spec(cfg!(windows)));
+            let ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let pre = std::env::var("LD_PRELOAD").unwrap_or_default();
+            let mut l = build_direct(inst, &install.path, cfg!(windows), &spec, gb, &ld, &pre, self.default_data_dir() != inst.data_dir);
+            l.notes.push(format!("[ServerHub] Memoria: {gb} GB de {} GB", crate::memory::total_gb(total)));
+            if crate::memory::over_limit(gb, total) {
+                l.notes.push("[ServerHub] Aviso: es más del 75 % de la RAM del equipo; puede fallar al arrancar.".into());
+            }
+            return l;
+        }
         let mut args: Vec<String> = Vec::new();
         let program;
         if cfg!(windows) {
@@ -76,11 +109,13 @@ impl GameProvider for Zomboid {
             args.push(format!("-cachedir={}", inst.data_dir.display()));
         }
         args.extend(inst.extra_args.iter().cloned());
+        let why = if inst.use_official_script { "por tu ajuste" } else { "no se encontró Java en la instalación" };
         LaunchSpec {
             program: program.into(),
             args,
             cwd: install.path.clone(),
             env: vec![],
+            notes: vec![format!("[ServerHub] Usando el script oficial ({why}); la memoria la decide el propio script.")],
         }
     }
 
@@ -119,6 +154,7 @@ impl GameProvider for Zomboid {
             st("MaxPlayers", "Jugadores máximos", Number, "Número máximo de jugadores conectados."),
             st("DefaultPort", "Puerto principal (UDP)", Number, "Puerto de conexión de los jugadores."),
             st("UDPPort", "Puerto UDP secundario", Number, "Segundo puerto UDP del servidor."),
+            st("UPnP", "UPnP (abrir puertos solo)", Bool, "Intenta abrir los puertos en tu router automáticamente. Necesario para que entren amigos de fuera de tu red."),
             st("PVP", "PVP", Bool, "Permite el daño entre jugadores."),
             st("Public", "Visible en la lista pública", Bool, "Aparece en la lista de servidores."),
             st("Open", "Abierto (sin lista blanca)", Bool, "Si está desactivado hay que registrar a los jugadores."),
@@ -127,6 +163,55 @@ impl GameProvider for Zomboid {
             st("Mods", "Mods", Text, "IDs de mod separados por ';'."),
             st("WorkshopItems", "Elementos del Workshop", Text, "IDs del Workshop separados por ';'."),
         ]
+    }
+
+    fn config_schema(&self, inst: &ServerInstance) -> Vec<crate::config::ConfigDoc> {
+        use crate::config as c;
+        let files = self.config_files(inst);
+        [("server", "Servidor", "ini"), ("world", "Mundo", "sandbox")]
+            .iter()
+            .map(|(id, label, fid)| {
+                let path = files.iter().find(|f| f.id == *fid).map(|f| f.path.clone()).unwrap_or_default();
+                match fs::read_to_string(&path) {
+                    Ok(t) if *fid == "ini" => c::build_ini_doc(id, label, fid, &t),
+                    Ok(t) => c::build_lua_doc(id, label, fid, &t),
+                    Err(_) => c::ConfigDoc::empty(id, label, fid, "El archivo aún no existe: se crea al iniciar el servidor una vez."),
+                }
+            })
+            .collect()
+    }
+
+    fn apply_config_changes(
+        &self,
+        inst: &ServerInstance,
+        doc_id: &str,
+        changes: &HashMap<String, serde_json::Value>,
+        write: bool,
+    ) -> Result<(), String> {
+        let (fid, fmt) = match doc_id {
+            "server" => ("ini", crate::config::Fmt::Ini),
+            "world" => ("sandbox", crate::config::Fmt::Lua),
+            _ => return Err(format!("Documento desconocido: {doc_id}")),
+        };
+        let path = self
+            .config_files(inst)
+            .into_iter()
+            .find(|f| f.id == fid)
+            .map(|f| f.path)
+            .ok_or("Fichero desconocido")?;
+        let text = fs::read_to_string(&path).map_err(|e| format!("No se pudo leer {}: {e}", path.display()))?;
+        let out = crate::config::apply_changes(fmt, &text, changes)?;
+        if !write || out == text {
+            return Ok(());
+        }
+        let mut bak = path.clone().into_os_string();
+        bak.push(".bak");
+        fs::copy(&path, PathBuf::from(bak)).map_err(|e| format!("No se pudo crear la copia .bak: {e}"))?;
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        fs::write(&tmp, out).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
 
     fn ports(&self, inst: &ServerInstance) -> Vec<u16> {
@@ -138,12 +223,25 @@ impl GameProvider for Zomboid {
         ]
     }
 
+    fn connection_info(&self, inst: &ServerInstance) -> Option<ConnectionInfo> {
+        let content = fs::read_to_string(Self::ini_path(inst)).unwrap_or_default();
+        Some(Self::parse_connection(&content))
+    }
+
     fn ready_line_pattern(&self) -> Option<&'static str> {
         Some("SERVER STARTED")
     }
 
     fn fatal_line_patterns(&self) -> Vec<&'static str> {
-        vec!["Server Terminated.", "GameServer.main> Exception thrown"]
+        vec![
+            "Server Terminated.",
+            "GameServer.main> Exception thrown",
+            "Could not create the Java Virtual Machine",
+            "Failed to allocate initial Java heap",
+            "Error occurred during initialization of VM",
+            "Presione una tecla para continuar",
+            "Press any key to continue",
+        ]
     }
 
     fn allocate_ports(&self, used: &HashSet<u16>) -> Vec<PortAssign> {
@@ -220,6 +318,163 @@ impl GameProvider for Zomboid {
     }
 }
 
+
+/// Parámetros de Java extraídos de los ficheros oficiales (sin memoria: la ponemos nosotros).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaSpec {
+    pub vm_args: Vec<String>,
+    pub classpath: String,
+    pub main_class: String,
+}
+
+const MAIN_CLASS: &str = "zombie.network.GameServer";
+
+fn is_mem_arg(a: &str) -> bool {
+    a.starts_with("-Xmx") || a.starts_with("-Xms")
+}
+
+pub fn default_java_spec(windows: bool) -> JavaSpec {
+    JavaSpec {
+        vm_args: [
+            "-Djava.awt.headless=true",
+            "-Dzomboid.steam=1",
+            "-Dzomboid.znetlog=1",
+            "-XX:+UseZGC",
+            "-XX:-CreateCoredumpOnCrash",
+            "-XX:-OmitStackTraceInFastThrow",
+            if windows { "-Djava.library.path=natives/" } else { "-Djava.library.path=linux64/:natives/" },
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
+        classpath: if windows { "java/;java/projectzomboid.jar" } else { "java/:java/projectzomboid.jar" }.into(),
+        main_class: MAIN_CLASS.into(),
+    }
+}
+
+/// Separa por espacios respetando comillas dobles (sin tratar la barra invertida como escape: son rutas de Windows).
+fn split_bat_tokens(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut any = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Lee la línea de `java.exe` de StartServer64.bat (así seguimos los cambios de la versión oficial).
+pub fn parse_bat(bat: &str) -> Option<JavaSpec> {
+    let line = bat.lines().map(str::trim).find(|l| {
+        let low = l.to_lowercase();
+        low.contains("java.exe") && !low.starts_with("rem ") && !low.starts_with("::")
+    })?;
+    let toks = split_bat_tokens(line.trim_start_matches('@'));
+    let start = toks.iter().position(|t| t.to_lowercase().ends_with("java.exe"))?;
+    let mut vm_args = Vec::new();
+    let mut classpath = String::new();
+    let mut main_class = String::new();
+    let mut i = start + 1;
+    while i < toks.len() {
+        let t = &toks[i];
+        if t == "-cp" || t == "-classpath" || t == "--class-path" {
+            classpath = toks.get(i + 1).cloned().unwrap_or_default();
+            i += 2;
+            continue;
+        }
+        if t.starts_with('-') {
+            if !is_mem_arg(t) {
+                vm_args.push(t.clone());
+            }
+            i += 1;
+            continue;
+        }
+        main_class = t.clone();
+        break;
+    }
+    if main_class.is_empty() {
+        return None;
+    }
+    if classpath.is_empty() {
+        classpath = default_java_spec(true).classpath;
+    }
+    Some(JavaSpec { vm_args, classpath, main_class })
+}
+
+/// Lee ProjectZomboid64.json (mainClass, classpath y vmArgs).
+pub fn parse_json(json: &str) -> Option<JavaSpec> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let main = v.get("mainClass")?.as_str()?.replace('/', ".");
+    let cp: Vec<&str> = v.get("classpath")?.as_array()?.iter().filter_map(|x| x.as_str()).collect();
+    let vm_args = v
+        .get("vmArgs")
+        .and_then(|a| a.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|a| !is_mem_arg(a)).map(str::to_string).collect())
+        .unwrap_or_default();
+    if main.is_empty() || cp.is_empty() {
+        return None;
+    }
+    Some(JavaSpec { vm_args, classpath: cp.join(":"), main_class: main })
+}
+
+/// Lanzamiento directo de Java: la única memoria que se pasa es `mem_gb` (una sola `-Xmx`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_direct(
+    inst: &ServerInstance,
+    install: &Path,
+    windows: bool,
+    spec: &JavaSpec,
+    mem_gb: u32,
+    ld_library_path: &str,
+    ld_preload: &str,
+    custom_cache_dir: bool,
+) -> LaunchSpec {
+    let java = install.join("jre64").join("bin").join(if windows { "java.exe" } else { "java" });
+    let mut args: Vec<String> = spec.vm_args.iter().filter(|a| !is_mem_arg(a)).cloned().collect();
+    args.push(format!("-Xms{}g", crate::memory::xms_gb(mem_gb)));
+    args.push(format!("-Xmx{mem_gb}g"));
+    // Argumentos extra: los de JVM van antes de la clase principal; la memoria no se puede cambiar desde aquí.
+    let (jvm_extra, game_extra): (Vec<&String>, Vec<&String>) =
+        inst.extra_args.iter().filter(|a| !is_mem_arg(a)).partition(|a| a.starts_with("-X") || a.starts_with("-D"));
+    args.extend(jvm_extra.into_iter().cloned());
+    args.extend(["-cp".to_string(), spec.classpath.clone(), spec.main_class.clone()]);
+    args.extend(["-statistic".to_string(), "0".to_string()]);
+    args.extend(["-servername".to_string(), inst.server_name.clone(), "-adminpassword".to_string(), inst.admin_password.clone()]);
+    if custom_cache_dir {
+        args.push(format!("-cachedir={}", inst.data_dir.display()));
+    }
+    args.extend(game_extra.into_iter().cloned());
+    let mut env = vec![];
+    if !windows {
+        let i = install.display();
+        let mut ld = format!("{i}/linux64:{i}:{i}/jre64/lib/amd64");
+        if !ld_library_path.is_empty() {
+            ld.push(':');
+            ld.push_str(ld_library_path);
+        }
+        let pre = if ld_preload.is_empty() { "libjsig.so".to_string() } else { format!("{ld_preload}:libjsig.so") };
+        env.push(("LD_LIBRARY_PATH".to_string(), ld));
+        env.push(("LD_PRELOAD".to_string(), pre));
+    }
+    LaunchSpec { program: java.display().to_string(), args, cwd: install.to_path_buf(), env, notes: vec![] }
+}
+
 #[allow(dead_code)]
 fn _assert_path(_: &Path) {}
 
@@ -239,9 +494,78 @@ mod tests {
             admin_password: "pw".into(),
             auto_update_on_start: false,
             extra_args: vec![],
+            memory_gb: None,
+            use_official_script: false,
             created_at: Utc::now(),
             shared: None,
         }
+    }
+
+    #[test]
+    fn connection_info_reads_password_and_upnp() {
+        let c = Zomboid::parse_connection("PublicName=Mi Server\nPassword=abc 123\nUPnP=false\nDefaultPort=16300\n");
+        assert_eq!((c.port, c.udp_port), (16300, 16262));
+        assert_eq!(c.password, "abc 123");
+        assert_eq!(c.public_name, "Mi Server");
+        assert_eq!(c.upnp, Some(false));
+        let d = Zomboid::parse_connection("# vacío\nPassword=\nUPnP=TRUE\n");
+        assert_eq!(d.password, "");
+        assert_eq!(d.upnp, Some(true));
+        assert_eq!(Zomboid::parse_connection("").upnp, None);
+        assert_eq!(Zomboid::parse_connection("").port, 16261);
+        // UPnP está entre los ajustes comunes
+        assert!(Zomboid.common_settings().iter().any(|s| s.key == "UPnP"));
+    }
+
+
+    const BAT: &str = "@setlocal enableextensions\r\n@cd /d \"%~dp0\"\r\nREM java.exe comment\r\n\".\\jre64\\bin\\java.exe\" -Djava.awt.headless=true -Dzomboid.steam=1 -XX:+UseZGC -Xms16g -Xmx16g -Djava.library.path=natives/ -cp java/;java/projectzomboid.jar zombie.network.GameServer %*\r\nPAUSE\r\n";
+    const JSON: &str = r#"{"mainClass":"zombie/network/GameServer","classpath":["java/.","java/projectzomboid.jar"],"vmArgs":["-Djava.awt.headless=true","-Xms8g","-Xmx8g","-Djava.library.path=linux64/:natives/","-XX:+UseZGC"]}"#;
+
+    #[test]
+    fn parses_bat_and_json() {
+        let b = parse_bat(BAT).unwrap();
+        assert_eq!(b.main_class, "zombie.network.GameServer");
+        assert_eq!(b.classpath, "java/;java/projectzomboid.jar");
+        assert_eq!(b.vm_args, ["-Djava.awt.headless=true", "-Dzomboid.steam=1", "-XX:+UseZGC", "-Djava.library.path=natives/"]);
+        let j = parse_json(JSON).unwrap();
+        assert_eq!(j.main_class, "zombie.network.GameServer");
+        assert_eq!(j.classpath, "java/.:java/projectzomboid.jar");
+        assert_eq!(j.vm_args, ["-Djava.awt.headless=true", "-Djava.library.path=linux64/:natives/", "-XX:+UseZGC"]);
+        assert!(parse_bat("echo hola").is_none());
+        assert!(parse_json("{}").is_none());
+    }
+
+    fn count(args: &[String], p: &str) -> usize {
+        args.iter().filter(|a| a.starts_with(p)).count()
+    }
+
+    #[test]
+    fn direct_launch_has_exactly_one_xmx_in_both_layouts() {
+        let t = tempfile::tempdir().unwrap();
+        let mut i = inst(t.path(), "srv");
+        i.extra_args = vec!["-Xmx99g".into(), "-Xms99g".into(), "-Dfoo=1".into(), "-debug".into()];
+        for (windows, spec) in [(true, parse_bat(BAT).unwrap()), (false, parse_json(JSON).unwrap())] {
+            let l = build_direct(&i, Path::new("/inst"), windows, &spec, 6, "/usr/lib", "", true);
+            assert_eq!(count(&l.args, "-Xmx"), 1, "{:?}", l.args);
+            assert_eq!(count(&l.args, "-Xms"), 1);
+            assert!(l.args.contains(&"-Xmx6g".to_string()) && l.args.contains(&"-Xms2g".to_string()));
+            assert!(!l.args.iter().any(|a| a.contains("16g") || a.contains("8g") || a.contains("99g")));
+            // orden: JVM, -cp, clase, argumentos del juego
+            let main = l.args.iter().position(|a| a == "zombie.network.GameServer").unwrap();
+            assert!(l.args.iter().position(|a| a == "-Dfoo=1").unwrap() < main);
+            assert!(l.args.iter().position(|a| a == "-debug").unwrap() > main);
+            assert!(l.args.windows(2).any(|w| w == ["-servername", "srv"]));
+            assert!(l.args.contains(&"-statistic".to_string()));
+            assert!(l.args.iter().any(|a| a.starts_with("-cachedir=")));
+            assert!(l.program.ends_with(if windows { "java.exe" } else { "java" }));
+            assert_eq!(l.env.is_empty(), windows);
+        }
+        // memoria pequeña: -Xms no supera -Xmx
+        let l = build_direct(&i, Path::new("/inst"), false, &default_java_spec(false), 1, "", "", false);
+        assert!(l.args.contains(&"-Xms1g".to_string()) && l.args.contains(&"-Xmx1g".to_string()));
+        let ld = l.env.iter().find(|e| e.0 == "LD_LIBRARY_PATH").unwrap();
+        assert_eq!(ld.1, "/inst/linux64:/inst:/inst/jre64/lib/amd64");
+        assert_eq!(l.env.iter().find(|e| e.0 == "LD_PRELOAD").unwrap().1, "libjsig.so");
     }
 
     #[test]

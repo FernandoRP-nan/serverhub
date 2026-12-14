@@ -35,6 +35,8 @@ export interface ServerInstance {
   adminPassword: string;
   autoUpdateOnStart: boolean;
   extraArgs: string[];
+  memoryGb?: number | null;
+  useOfficialScript?: boolean;
   createdAt: string;
   shared?: SharedInfo | null;
 }
@@ -54,6 +56,9 @@ export interface InstanceInfo extends ServerInstance {
   failure: Failure | null;
   reattached: boolean;
   extraArgsText: string;
+  totalRamGb: number;
+  autoMemoryGb: number;
+  effectiveMemoryGb: number;
 }
 
 export interface Failure { message: string; lines: string[] }
@@ -62,6 +67,9 @@ export interface InstancePatch {
   adminPassword?: string;
   autoUpdateOnStart?: boolean;
   extraArgs?: string[];
+  /** GB para este PC; 0 = automática. */
+  memoryGb?: number;
+  useOfficialScript?: boolean;
 }
 
 export interface ConfigFile {
@@ -144,7 +152,27 @@ export interface CloudInput {
 export interface TestStep { name: string; ok: boolean; detail: string }
 export interface TestReport { ok: boolean; atomicLock: boolean; steps: TestStep[]; message: string }
 export interface RemoteInfo { generation: number; hostName: string | null; updatedAt: string | null }
-export interface CloudHost { name: string; startedAt: string; heartbeatAt: string; isMe: boolean; stale: boolean }
+export interface HostInfo {
+  hostName: string;
+  publicIp: string | null;
+  lanIps: string[];
+  port: number;
+  udpPort: number;
+  serverPasswordRequired: boolean;
+  publicName: string;
+  upnpEnabled: boolean | null;
+  steamHint: string;
+}
+export interface CloudHost {
+  deviceId: string; name: string; startedAt: string; heartbeatAt: string; isMe: boolean; stale: boolean;
+  info: HostInfo | null;
+}
+export interface MemberView {
+  deviceId: string; name: string; role: "owner" | "member"; isMe: boolean;
+  status: "hosting" | "online" | "offline";
+  lastSeen: string; joinedAt: string; appVersion: string; os: string;
+  upToDate: boolean | null;
+}
 export interface CloudStatus {
   instanceId: string;
   provider: string;
@@ -163,5 +191,29 @@ export interface CloudStatus {
   start: StartEval;
   checkedAt: string | null;
   lastResult: string | null;
+  members: MemberView[];
+  removed: boolean;
 }
 export interface VersionInfo { generation: number; createdAt: string; isCurrent: boolean }
+
+// ---------- editor visual de ajustes ----------
+export type FieldValue = string | number | boolean;
+export type FieldKind =
+  | { type: "bool" }
+  | { type: "int"; min: number | null; max: number | null; step: number }
+  | { type: "float"; min: number | null; max: number | null; step: number }
+  | { type: "enum"; options: { value: number; label: string }[] }
+  | { type: "text" }
+  | { type: "password" }
+  | { type: "list"; separator: string };
+export interface ConfigField {
+  path: string;
+  label: string;
+  description: string;
+  kind: FieldKind;
+  value: FieldValue;
+  default: FieldValue | null;
+  secret: boolean;
+}
+export interface ConfigSection { id: string; label: string; icon: string | null; fields: ConfigField[] }
+export interface ConfigDoc { id: string; label: string; fileId: string; sections: ConfigSection[]; error: string | null }

@@ -4,6 +4,7 @@ pub mod engine;
 pub mod index;
 pub mod lock;
 pub mod manager;
+pub mod presence;
 pub mod probe;
 pub mod repo;
 pub mod s3;
@@ -73,4 +74,20 @@ pub async fn cloud_list_versions(s: State<'_, AppState>, id: String) -> Res<Vec<
 #[tauri::command]
 pub async fn cloud_restore(s: State<'_, AppState>, id: String, generation: u64) -> Res<()> {
     s.cloud.restore(&id, generation).await
+}
+
+#[tauri::command]
+pub async fn cloud_refresh_members(s: State<'_, AppState>, id: String) -> Res<Vec<CloudStatus>> {
+    s.cloud.refresh_members_ui(&id).await?;
+    Ok(s.cloud.statuses())
+}
+
+#[tauri::command]
+pub async fn cloud_force_release(s: State<'_, AppState>, id: String) -> Res<()> {
+    s.cloud.force_release(&id).await
+}
+
+#[tauri::command]
+pub async fn cloud_remove_member(s: State<'_, AppState>, id: String, device_id: String) -> Res<()> {
+    s.cloud.remove_member(&id, &device_id).await
 }

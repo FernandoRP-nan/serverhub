@@ -175,5 +175,58 @@ async fn full_flow_against_local_s3_server() {
     let key = |m: &Manifest| m.files.iter().map(|e| (e.path.clone(), e.hash.clone())).collect::<Vec<_>>();
     assert_eq!(key(&want), tree_hashes(b.path()));
 
+    // --- miembros: ficheros members/ listados, cacheados y con baja del dueño
+    {
+        use super::presence::*;
+        let mf = |id: &str, owner: bool| MemberFile {
+            device_id: id.into(),
+            name: id.to_uppercase(),
+            role: if owner { "owner" } else { "member" }.into(),
+            joined_at: Utc::now(),
+            last_seen: Utc::now(),
+            app_version: "0.3.0".into(),
+            os: "linux".into(),
+            local_generation: 2,
+            hosting: false,
+        };
+        write_member(&s, &mf("dev-A", true)).await.unwrap();
+        write_member(&s, &mf("dev-B", false)).await.unwrap();
+        let mut cache = std::collections::HashMap::new();
+        let l = list_members(&s, &mut cache).await.unwrap();
+        assert_eq!(l.members.len(), 2);
+        let me = l.members.iter().find(|m| m.device_id == "dev-B").unwrap();
+        assert_eq!(classify(me, Utc::now(), None), Presence::Online);
+        assert_eq!(classify(me, Utc::now(), Some("dev-B")), Presence::Hosting);
+        remove_member(&s, "dev-B").await.unwrap();
+        let l = list_members(&s, &mut cache).await.unwrap();
+        assert_eq!((l.members.len(), l.removed.clone()), (1, vec!["dev-B".to_string()]));
+        // los GC del mundo no tocan members/
+        assert_eq!(s.list("members/").await.unwrap().len(), 2); // A.json + B.removed
+    }
+
+    // --- host-info dentro de lock.json: ida y vuelta con ETag y latido que lo conserva
+    {
+        let _ = s.delete(LOCK_KEY).await;
+        let Acquire::Acquired { etag, lock: mut l } = lock::acquire(&s, "dev-A", "Ana", Utc::now(), false, true).await.unwrap() else { panic!() };
+        l.host_info = Some(crate::hostinfo::HostInfo {
+            host_name: "Ana".into(),
+            public_ip: Some("203.0.113.7".into()),
+            lan_ips: vec!["192.168.1.20".into()],
+            port: 16261,
+            udp_port: 16262,
+            server_password_required: true,
+            public_name: "Mi server".into(),
+            upnp_enabled: Some(false),
+            steam_hint: crate::hostinfo::STEAM_HINT.into(),
+        });
+        let Beat::Ok(e2) = lock::heartbeat(&s, &mut l, &etag, Utc::now(), true).await.unwrap() else { panic!() };
+        let Beat::Ok(_) = lock::heartbeat(&s, &mut l, &e2, Utc::now(), true).await.unwrap() else { panic!() };
+        let back = lock::read_lock(&s).await.unwrap().unwrap().0;
+        assert_eq!(back.host_info, l.host_info);
+        assert_eq!(back.host_info.unwrap().public_ip.as_deref(), Some("203.0.113.7"));
+        // liberar con la fuerza del bloqueo propio abandonado
+        assert_eq!(lock::force_release(&s, "dev-A", false, false, Utc::now()).await.unwrap(), lock::Forced::Released);
+    }
+
     server.abort();
 }

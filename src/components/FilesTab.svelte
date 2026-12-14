@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../lib/api";
-  import { run, isActive } from "../lib/store.svelte";
+  import { run, isActive, editing } from "../lib/store.svelte";
   import type { ConfigFile, InstanceInfo } from "../lib/types";
 
-  let { inst }: { inst: InstanceInfo } = $props();
+  let { inst, fileId = null, onback }: { inst: InstanceInfo; fileId?: string | null; onback?: () => void } = $props();
   let files = $state<ConfigFile[]>([]);
   let cur = $state<string | null>(null);
   let text = $state("");
@@ -24,8 +24,17 @@
   }
   onMount(async () => {
     const l = await run(() => api.listConfigFiles(inst.id));
-    if (l) { files = l; if (l[0]) open(l[0].id); }
+    if (l) { files = l; const first = l.find((f) => f.id === fileId) ?? l[0]; if (first) open(first.id); }
   });
+  $effect(() => {
+    editing.dirty = dirty;
+    return () => { editing.dirty = false; };
+  });
+  function back() {
+    if (dirty && !confirm("Hay cambios sin guardar. ¿Descartarlos?")) return;
+    editing.dirty = false;
+    onback?.();
+  }
   async function save() {
     if (!cur) return;
     saving = true;
@@ -50,6 +59,7 @@
 
 <div class="wrap">
   <div class="bar">
+    {#if onback}<button class="ghost" onclick={back}>← Editor visual</button>{/if}
     <select class="sel" value={cur} onchange={(e) => open(e.currentTarget.value)}>
       {#each files as f}<option value={f.id}>{f.label}</option>{/each}
     </select>

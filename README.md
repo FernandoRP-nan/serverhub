@@ -6,9 +6,11 @@ Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 
 
 - Instala, actualiza y repara servidores dedicados con SteamCMD.
 - Inicia y detiene servidores, con consola en vivo, registro persistente y detección de caídas.
-- Edita la configuración (ajustes, archivos `.ini`, sandbox) desde la propia app.
+- **Editor visual de configuración** con pestañas Servidor y Mundo: campos con descripción, valores por defecto, listas y validación, sin tocar los archivos `.ini` ni `.lua` a mano.
+- **Memoria RAM por PC**: cada equipo elige cuánta RAM usa el servidor; se lanza Java directamente.
 - Varias instancias, clonado, ramas de versión y bandeja del sistema (los servidores siguen vivos al cerrar la ventana).
 - **Modo amigos**: comparte un servidor con tus amigos. El mundo se sincroniza entre PCs con la **Nube del grupo** (S3 / Cloudflare R2, recomendado) o con Syncthing (incluido en la app), y solo una persona a la vez actúa como anfitrión.
+- **Lista de miembros** con presencia en la nube del grupo y tarjeta **Cómo unirse** con IP, puerto y contraseña del servidor para tus amigos.
 - Actualización automática de la propia app desde GitHub Releases.
 
 ## Instalación para amigos (Windows)
@@ -73,8 +75,8 @@ pnpm check
 ## Publicar una versión
 
 ```sh
-node scripts/bump-version.mjs 0.2.0   # sincroniza package.json, Cargo.toml y tauri.conf.json
-git commit -am "v0.2.0" && git tag v0.2.0 && git push --follow-tags
+node scripts/bump-version.mjs 0.3.0   # sincroniza package.json, Cargo.toml y tauri.conf.json
+git commit -am "v0.3.0" && git tag v0.3.0 && git push --follow-tags
 ```
 
 El flujo `release.yml` compila para Windows y Linux, firma y publica la release con `latest.json`.

@@ -75,6 +75,31 @@ pub fn matches_fatal(line: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|p| !p.is_empty() && line.contains(p.as_str()))
 }
 
+const HEAP_PATTERNS: [&str; 3] = [
+    "Failed to allocate initial Java heap",
+    "Could not create the Java Virtual Machine",
+    "Error occurred during initialization of VM",
+];
+
+/// Frases de "pulsa una tecla" del .bat oficial (PAUSE): hay que escribir un Enter para que termine.
+pub fn is_pause_prompt(text: &str) -> bool {
+    text.contains("Presione una tecla") || text.contains("Press any key to continue")
+}
+
+/// Motivo (en español) para una línea fatal. `total_gb` = RAM del equipo.
+pub fn fatal_reason(line: &str, total_gb: u32) -> String {
+    if HEAP_PATTERNS.iter().any(|p| line.contains(p)) {
+        format!("No hay suficiente RAM: baja la memoria del servidor en Ajustes (tienes {total_gb} GB).")
+    } else {
+        format!("El servidor cayó por un error fatal: {}", line.trim())
+    }
+}
+
+/// ¿Se da por colgado un arranque? (tiempo total y silencio, con límites 10 min / 3 min)
+pub fn watchdog_expired(since_start: Duration, silent_for: Duration) -> bool {
+    since_start > Duration::from_secs(600) && silent_for > Duration::from_secs(180)
+}
+
 /// Últimas `n` líneas que parecen errores (para el banner de caída).
 pub fn last_error_lines(logs: &VecDeque<String>, n: usize) -> Vec<String> {
     let mut v: Vec<String> = logs
@@ -104,6 +129,11 @@ struct Entry {
     cancel: bool,
     /// Recuperado tras reiniciar ServerHub: sin stdin, solo se sigue el log del juego.
     orphan: bool,
+    /// Llegó a estar listo (Running) en esta ejecución.
+    reached_running: bool,
+    last_output: Option<std::time::Instant>,
+    /// Motivo fijado por ServerHub al matar el proceso (vigilante de arranque).
+    kill_reason: Option<String>,
 }
 
 impl Entry {
@@ -120,6 +150,9 @@ impl Entry {
             stopping: false,
             cancel: false,
             orphan: false,
+            reached_running: false,
+            last_output: None,
+            kill_reason: None,
         }
     }
 }
@@ -199,6 +232,9 @@ impl ProcessManager {
         let changed = self.with(id, |e| {
             let c = e.status != st;
             e.status = st;
+            if st == ServerStatus::Running {
+                e.reached_running = true;
+            }
             c
         });
         if changed {
@@ -235,6 +271,11 @@ impl ProcessManager {
             .get(id)
             .map(|e| e.logs.iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// ¿Esta ejecución llegó a estar lista? (si no, no hay nada que subir a la nube)
+    pub fn reached_running(&self, id: &str) -> bool {
+        self.inner.lock().unwrap().get(id).map(|e| e.reached_running).unwrap_or(false)
     }
 
     pub fn is_reattached(&self, id: &str) -> bool {
@@ -363,6 +404,9 @@ impl ProcessManager {
             e.orphan = false;
             e.fail_reason = None;
             e.fatal = None;
+            e.reached_running = false;
+            e.last_output = None;
+            e.kill_reason = None;
         }
         self.stop_cmds
             .lock()
@@ -411,6 +455,9 @@ impl ProcessManager {
             );
             return;
         }
+        for n in &plan.spec.notes {
+            self.push_log(&id, n);
+        }
         let mut cmd = Command::new(&plan.spec.program);
         cmd.args(&plan.spec.args)
             .current_dir(&plan.spec.cwd)
@@ -449,6 +496,8 @@ impl ProcessManager {
                 kill_tree(p);
             }
         }
+        self.with(&id, |e| e.last_output = Some(std::time::Instant::now()));
+        self.spawn_watchdog(&id);
         let mut readers = Vec::new();
         for r in [
             child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
@@ -467,21 +516,23 @@ impl ProcessManager {
         }
         let code = child.wait().await.ok().and_then(|s| s.code());
         for r in readers {
-            let _ = r.await;
+            // Un proceso nieto puede conservar las tuberías abiertas: no se espera más de 5 s.
+            let _ = tokio::time::timeout(Duration::from_secs(5), r).await;
         }
         orphan::forget(&id);
-        let (stopping, fatal) = self.with(&id, |e| {
+        let (stopping, fatal, kill_reason) = self.with(&id, |e| {
             e.pid = None;
             e.stdin = None;
-            (e.stopping || e.cancel, e.fatal.clone())
+            (e.stopping || e.cancel, e.fatal.clone(), e.kill_reason.clone())
         });
         if stopping {
             self.push_log(&id, "[ServerHub] Servidor detenido.");
             self.set_status(&id, ServerStatus::Stopped);
         } else {
-            let msg = match fatal {
-                Some(l) => format!("El servidor cayó por un error fatal: {l}"),
-                None => format!("El servidor terminó inesperadamente (código {code:?})."),
+            let msg = match (kill_reason, fatal) {
+                (Some(r), _) => r,
+                (None, Some(l)) => fatal_reason(&l, crate::memory::total_gb(crate::memory::total_bytes())),
+                (None, None) => format!("El servidor terminó inesperadamente (código {code:?})."),
             };
             self.fail(&id, ServerStatus::Crashed, msg);
         }
@@ -509,6 +560,11 @@ impl ProcessManager {
                     pending.push(b);
                 }
             }
+            // "Presione una tecla…" llega sin salto de línea: se atiende en cuanto aparece.
+            if !pending.is_empty() && is_pause_prompt(&String::from_utf8_lossy(&pending)) {
+                self.emit_line(id, &pending, ready, fatal);
+                pending.clear();
+            }
         }
         if !pending.is_empty() {
             self.emit_line(id, &pending, ready, fatal);
@@ -518,7 +574,21 @@ impl ProcessManager {
     fn emit_line(&self, id: &str, bytes: &[u8], ready: Option<&str>, fatal: &[String]) {
         let line = String::from_utf8_lossy(bytes);
         let line = line.trim_end_matches('\r');
+        self.with(id, |e| e.last_output = Some(std::time::Instant::now()));
         self.push_log(id, line);
+        if is_pause_prompt(line) {
+            // El .bat oficial termina con PAUSE: un Enter lo deja salir.
+            let me = self.clone();
+            let id = id.to_string();
+            tauri::async_runtime::spawn(async move {
+                let stdin = me.with(&id, |e| e.stdin.clone());
+                if let Some(s) = stdin {
+                    let mut g = s.lock().await;
+                    let _ = g.write_all(b"\r\n").await;
+                    let _ = g.flush().await;
+                }
+            });
+        }
         if let Some(p) = ready {
             if line.contains(p) && self.status(id) == ServerStatus::Starting {
                 self.set_status(id, ServerStatus::Running);
@@ -545,7 +615,9 @@ impl ProcessManager {
         let me = self.clone();
         let id = id.to_string();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(FATAL_GRACE).await;
+            // Si aún estaba arrancando no hay nada que guardar: se corta casi de inmediato.
+            let grace = if me.status(&id) == ServerStatus::Starting { Duration::from_secs(1) } else { FATAL_GRACE };
+            tokio::time::sleep(grace).await;
             let (pid, stopping) = me.with(&id, |e| (e.pid, e.stopping || e.cancel));
             if let (Some(p), false) = (pid, stopping) {
                 me.push_log(
@@ -553,6 +625,32 @@ impl ProcessManager {
                     "[ServerHub] El servidor sigue vivo tras un error fatal; se fuerza el cierre.",
                 );
                 kill_tree(p);
+            }
+        });
+    }
+
+    /// Vigilante: si arrancando pasan 10 min y lleva 3 min sin escribir nada, se da por colgado.
+    fn spawn_watchdog(&self, id: &str) {
+        let me = self.clone();
+        let id = id.to_string();
+        tauri::async_runtime::spawn(async move {
+            let began = std::time::Instant::now();
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let (st, pid, last, stopping) = me.with(&id, |e| (e.status, e.pid, e.last_output, e.stopping || e.cancel));
+                if pid.is_none() || st != ServerStatus::Starting || stopping {
+                    return;
+                }
+                let silent = last.map(|t| t.elapsed()).unwrap_or_default();
+                if watchdog_expired(began.elapsed(), silent) {
+                    me.with(&id, |e| {
+                        e.kill_reason = Some("El servidor no terminó de arrancar (lleva más de 10 minutos sin actividad). Revisa la consola, prueba con menos memoria o repara la instalación.".into())
+                    });
+                    if let Some(p) = pid {
+                        kill_tree(p);
+                    }
+                    return;
+                }
             }
         });
     }
@@ -649,6 +747,19 @@ impl ProcessManager {
                 }
                 return Ok(());
             }
+            ServerStatus::Starting => {
+                // Aún no está listo: no hay mundo que guardar, se corta directamente.
+                let pid = self.with(id, |e| {
+                    e.stopping = true;
+                    e.cancel = true;
+                    e.pid
+                });
+                self.set_status(id, ServerStatus::Stopping);
+                if let Some(p) = pid {
+                    kill_tree(p);
+                }
+                return Ok(());
+            }
             _ => {}
         }
         self.with(id, |e| e.stopping = true);
@@ -731,6 +842,7 @@ impl ProcessManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::GameProvider;
 
     #[test]
     fn fatal_detection() {
@@ -740,6 +852,31 @@ mod tests {
         assert!(!matches_fatal("SERVER STARTED", &pats));
         assert!(!matches_fatal("anything", &[]));
         assert!(!matches_fatal("anything", &["".to_string()]));
+    }
+
+    #[test]
+    fn startup_fatal_patterns_and_reasons() {
+        let pats: Vec<String> = crate::providers::zomboid::Zomboid.fatal_line_patterns().into_iter().map(str::to_string).collect();
+        let heap = "[0.685s][error][gc] Failed to allocate initial Java heap (16384M)";
+        assert!(matches_fatal(heap, &pats));
+        assert!(matches_fatal("Error: Could not create the Java Virtual Machine.", &pats));
+        assert!(matches_fatal("Error occurred during initialization of VM", &pats));
+        assert!(matches_fatal("Presione una tecla para continuar . . .", &pats));
+        assert!(matches_fatal("Press any key to continue . . .", &pats));
+        assert!(!matches_fatal("SERVER STARTED", &pats));
+        let r = fatal_reason(heap, 12);
+        assert_eq!(r, "No hay suficiente RAM: baja la memoria del servidor en Ajustes (tienes 12 GB).");
+        assert!(fatal_reason("Server Terminated.", 12).starts_with("El servidor cayó por un error fatal"));
+        assert!(is_pause_prompt("Presione una tecla para continuar . . ."));
+        assert!(!is_pause_prompt("SERVER STARTED"));
+    }
+
+    #[test]
+    fn watchdog_needs_both_conditions() {
+        let m = Duration::from_secs;
+        assert!(!watchdog_expired(m(601), m(10)));
+        assert!(!watchdog_expired(m(300), m(999)));
+        assert!(watchdog_expired(m(601), m(181)));
     }
 
     #[test]

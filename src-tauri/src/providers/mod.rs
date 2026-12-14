@@ -19,6 +19,8 @@ pub struct LaunchSpec {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Líneas informativas que se escriben en la consola antes de arrancar.
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -74,6 +76,17 @@ pub struct PortAssign {
     pub port: u16,
 }
 
+/// Datos de conexión de un servidor, leídos de su configuración.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionInfo {
+    pub port: u16,
+    pub udp_port: u16,
+    pub password: String,
+    pub public_name: String,
+    /// `None` si la configuración no lo dice (se usa el valor por defecto del juego).
+    pub upnp: Option<bool>,
+}
+
 pub trait GameProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &'static str;
@@ -88,8 +101,26 @@ pub trait GameProvider: Send + Sync {
     }
     fn config_files(&self, inst: &ServerInstance) -> Vec<ConfigFile>;
     fn common_settings(&self) -> Vec<SettingDef>;
+    /// Esquema del editor visual (generado a partir de los propios ficheros de configuración).
+    fn config_schema(&self, _inst: &ServerInstance) -> Vec<crate::config::ConfigDoc> {
+        Vec::new()
+    }
+    /// Valida y (si `write`) aplica cambios `ruta -> valor` al documento `doc_id`.
+    fn apply_config_changes(
+        &self,
+        _inst: &ServerInstance,
+        _doc_id: &str,
+        _changes: &HashMap<String, serde_json::Value>,
+        _write: bool,
+    ) -> Result<(), String> {
+        Err("Este juego no admite el editor visual".into())
+    }
     /// Puertos que usa la instancia (según su configuración o los valores por defecto).
     fn ports(&self, inst: &ServerInstance) -> Vec<u16>;
+    /// Datos para que otros jugadores se conecten (no todos los juegos los tienen).
+    fn connection_info(&self, _inst: &ServerInstance) -> Option<ConnectionInfo> {
+        None
+    }
     /// Subcadena de una línea de log que indica "servidor listo".
     fn ready_line_pattern(&self) -> Option<&'static str>;
     /// Subcadenas de líneas de log que indican un fallo fatal (el proceso puede quedar colgado).

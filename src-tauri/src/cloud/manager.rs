@@ -3,10 +3,12 @@
 
 use super::engine::{self, Ctx, EngErr, Progress};
 use super::lock::{self as clock, Acquire, Beat};
+use super::presence::{self, MemberFile, MemberView};
 use super::probe::{self, TestReport};
 use super::repo::CloudLock;
 use super::s3::{CloudConfig, CloudInput, CloudStore, S3Store};
 use crate::commands::{self, AppState};
+use crate::hostinfo::{self, HostInfo};
 use crate::models::{Peer, ServerInstance, SharedInfo, SharedRole, SyncMode};
 use crate::sharing::eval::StartEval;
 use crate::sharing::invite::{CloudInvite, InviteV2};
@@ -22,6 +24,9 @@ type Res<T> = Result<T, String>;
 
 const POLL_EVERY: Duration = Duration::from_secs(60);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(60);
+const PRESENCE_EVERY: Duration = Duration::from_secs(120);
+const MEMBERS_REFRESH_BG: Duration = Duration::from_secs(170);
+const MEMBERS_REFRESH_UI: Duration = Duration::from_secs(15);
 const PUSH_BACKOFF_SECS: [u64; 5] = [5, 15, 30, 60, 120];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -35,11 +40,14 @@ pub struct RemoteInfo {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudHost {
+    pub device_id: String,
     pub name: String,
     pub started_at: DateTime<Utc>,
     pub heartbeat_at: DateTime<Utc>,
     pub is_me: bool,
     pub stale: bool,
+    /// Cómo unirse (lo publica el anfitrión cuando el servidor ya está listo).
+    pub info: Option<HostInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -65,6 +73,10 @@ pub struct CloudStatus {
     pub checked_at: Option<DateTime<Utc>>,
     /// Resumen de la última subida/descarga (informativo).
     pub last_result: Option<String>,
+    /// Miembros del grupo (de `members/` en el bucket).
+    pub members: Vec<MemberView>,
+    /// El dueño te quitó de la lista de miembros.
+    pub removed: bool,
 }
 
 impl CloudStatus {
@@ -87,6 +99,8 @@ impl CloudStatus {
             start: StartEval::Go,
             checked_at: None,
             last_result: None,
+            members: vec![],
+            removed: false,
         }
     }
 }
@@ -122,6 +136,10 @@ struct Rt {
     stores: HashMap<String, (CloudConfig, Arc<S3Store>)>,
     last_emit: Option<String>,
     last_progress: Option<Instant>,
+    member_cache: HashMap<String, HashMap<String, (String, MemberFile)>>,
+    members_at: HashMap<String, Instant>,
+    joined: HashMap<String, DateTime<Utc>>,
+    pres_last: HashMap<String, (Instant, (String, u64, bool))>,
 }
 
 struct Inner {
@@ -340,6 +358,16 @@ impl CloudManager {
                 tokio::time::sleep(POLL_EVERY).await;
             }
         });
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            loop {
+                for inst in me.cloud_instances() {
+                    me.write_presence(&inst.id).await;
+                }
+                tokio::time::sleep(PRESENCE_EVERY).await;
+            }
+        });
     }
 
     fn cloud_instances(&self) -> Vec<ServerInstance> {
@@ -354,6 +382,7 @@ impl CloudManager {
         });
         for inst in list {
             self.poll_one(&inst).await;
+            self.refresh_members(&inst.id, false).await;
         }
         self.emit(false);
     }
@@ -395,7 +424,15 @@ impl CloudManager {
                 Ok(l) => {
                     s.host = l.as_ref().map(|(l, _)| {
                         let stale = matches!(clock::decide(Some(l), &me, now), crate::sharing::lock::LockDecision::Stale { .. });
-                        CloudHost { name: l.host_name.clone(), started_at: l.started_at, heartbeat_at: l.heartbeat_at, is_me: l.host_device_id == me, stale }
+                        CloudHost {
+                            device_id: l.host_device_id.clone(),
+                            name: l.host_name.clone(),
+                            started_at: l.started_at,
+                            heartbeat_at: l.heartbeat_at,
+                            is_me: l.host_device_id == me,
+                            stale,
+                            info: l.host_info.clone(),
+                        }
                     });
                     if let Some(h) = &s.host {
                         if !h.is_me && !h.stale && !active {
@@ -469,6 +506,7 @@ impl CloudManager {
                 self.rt(|r| r.sessions.insert(id.to_string(), Session { lock, etag, lost: false }));
                 self.update(id, None, |s| s.hosting = true);
                 self.spawn_heartbeat(id.to_string());
+                self.kick_presence(id);
             }
         }
         if let Err(e) = self.pull_if_needed(&inst, &*store, &cfg).await {
@@ -477,6 +515,7 @@ impl CloudManager {
             return Err(e);
         }
         self.set_phase(id, "idle", "");
+        self.kick_presence(id);
         Ok(StartPrep::Ready)
     }
 
@@ -587,6 +626,7 @@ impl CloudManager {
         let _g = gate.lock().await;
         let Some(sess) = self.rt(|r| r.sessions.remove(id)) else { return };
         self.update(id, None, |s| s.hosting = false);
+        self.kick_presence(id);
         let Ok(inst) = self.instance(id) else { return };
         let Ok((store, _)) = self.store_for(&inst) else { return };
         if sess.lost {
@@ -612,15 +652,30 @@ impl CloudManager {
         }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
+            let mut published = false;
             loop {
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                if me.st().procs.status(&id).is_active() {
+                let st = me.st().procs.status(&id);
+                if st.is_active() {
+                    if st == crate::process::ServerStatus::Running && !published {
+                        published = true;
+                        let m2 = me.clone();
+                        let id2 = id.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = m2.publish_host_info(&id2).await;
+                        });
+                    }
                     continue;
                 }
                 break;
             }
             me.rt(|r| r.watching.remove(&id));
-            me.finish_hosting(&id).await;
+            if clock::push_needed(me.st().procs.reached_running(&id)) {
+                me.finish_hosting(&id).await;
+            } else {
+                // Nunca llegó a estar listo: se libera el bloqueo sin subir nada.
+                me.cancel_start(&id).await;
+            }
         });
     }
 
@@ -774,6 +829,23 @@ impl CloudManager {
         }
     }
 
+    /// Liberación manual del bloqueo (el nuestro de una sesión anterior, o uno abandonado si eres el dueño).
+    pub async fn force_release(&self, id: &str) -> Res<()> {
+        let inst = self.instance(id)?;
+        let (store, _) = self.store_for(&inst)?;
+        let dev = self.device_id()?;
+        let owner = inst.shared.as_ref().map(|s| s.role == SharedRole::Owner).unwrap_or(false);
+        let active = self.st().procs.status(id).is_active() || self.rt(|r| r.sessions.contains_key(id));
+        match clock::force_release(&*store, &dev, owner, active, Utc::now()).await.map_err(|e| e.to_string())? {
+            clock::Forced::Denied(m) => Err(m),
+            _ => {
+                self.poll_one(&inst).await;
+                self.refresh_members(id, true).await;
+                Ok(())
+            }
+        }
+    }
+
     /// El servidor no llegó a arrancar: se libera el bloqueo sin subir nada.
     pub async fn cancel_start(&self, id: &str) {
         self.release_session(id).await;
@@ -860,6 +932,7 @@ impl CloudManager {
             return Err(e);
         }
         self.poll_all().await;
+        self.write_presence(&target).await;
         Ok(target)
     }
 
@@ -904,6 +977,74 @@ impl CloudManager {
         })?;
         self.poll_all().await;
         Ok(())
+    }
+
+    /// Edita la configuración con el mundo de la nube al día: toma el bloqueo, descarga si hace
+    /// falta, ejecuta `apply`, sube una versión nueva y suelta el bloqueo.
+    pub async fn edit_config(&self, id: &str, apply: impl FnOnce() -> Res<()>) -> Res<()> {
+        let gate = Self::gate(&self.inner.ops, id);
+        let _g = gate.lock().await;
+        let inst = self.instance(id)?;
+        if self.st().procs.status(id).is_active() {
+            return Err("Detén el servidor primero".into());
+        }
+        // Ya tenemos el bloqueo (subida pendiente o fallida): se aplica y se reintenta la subida.
+        if self.rt(|r| r.sessions.contains_key(id)) {
+            apply()?;
+            self.finish_hosting(id).await;
+            return Ok(());
+        }
+        let (store, cfg) = self.store_for(&inst)?;
+        let dev = self.device_id()?;
+        self.set_phase(id, "acquiring", "Reservando el servidor en la nube…");
+        match clock::acquire(&*store, &dev, &self.device_name(), Utc::now(), false, cfg.atomic_lock).await {
+            Ok(Acquire::Acquired { etag, lock }) => {
+                self.rt(|r| r.sessions.insert(id.to_string(), Session { lock, etag, lost: false }));
+                self.update(id, None, |s| s.hosting = true);
+                self.spawn_heartbeat(id.to_string());
+            }
+            Ok(Acquire::Held { name, since }) => {
+                self.set_phase(id, "idle", "");
+                return Err(format!("Lo tiene prendido {name} desde {}", hhmm(since)));
+            }
+            Ok(Acquire::StaleNeedsConfirm { name, .. }) => {
+                self.set_phase(id, "idle", "");
+                return Err(format!("{name} dejó el servidor reservado sin apagarlo. Arranca el servidor una vez para tomar su lugar o espera unos minutos."));
+            }
+            Err(e) => {
+                self.set_phase(id, "idle", "");
+                return Err(e.to_string());
+            }
+        }
+        if let Err(e) = self.pull_if_needed(&inst, &*store, &cfg).await {
+            self.abort_session(id).await;
+            self.fail(id, &e, false);
+            return Err(e);
+        }
+        if let Err(e) = apply() {
+            self.abort_session(id).await;
+            self.set_phase(id, "idle", "");
+            return Err(e);
+        }
+        self.set_phase(id, "pushing", "Analizando el mundo…");
+        match self.run_push(&inst, &*store).await {
+            Ok(out) => {
+                self.release_session(id).await;
+                self.set_phase(id, "idle", "");
+                self.update(id, None, |s| {
+                    s.push_failed = false;
+                    s.local_generation = out.generation;
+                    s.last_result = Some(if out.unchanged { "Sin cambios que subir".into() } else { format!("Subida la versión {} (ajustes)", out.generation) });
+                });
+                self.poll_one(&inst).await;
+                Ok(())
+            }
+            Err(e) => {
+                let msg = format!("Los cambios se guardaron en este PC, pero no se pudieron subir a la nube: {e}. El servidor sigue reservado a tu nombre; pulsa «Reintentar».");
+                self.fail(id, &msg, true);
+                Err(msg)
+            }
+        }
     }
 
     /// Primera subida del mundo (el dueño, tras compartir o convertir).
@@ -1027,6 +1168,156 @@ impl CloudManager {
         }
     }
 
+    // ---------- miembros y presencia ----------
+
+    fn kick_presence(&self, id: &str) {
+        let me = self.clone();
+        let id = id.to_string();
+        tauri::async_runtime::spawn(async move { me.write_presence(&id).await });
+    }
+
+    fn my_member_file(&self, inst: &ServerInstance, joined_at: DateTime<Utc>) -> Res<MemberFile> {
+        let owner = inst.shared.as_ref().map(|s| s.role == SharedRole::Owner).unwrap_or(false);
+        Ok(MemberFile {
+            device_id: self.device_id()?,
+            name: self.device_name(),
+            role: if owner { "owner" } else { "member" }.into(),
+            joined_at,
+            last_seen: Utc::now(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            os: std::env::consts::OS.into(),
+            local_generation: engine::read_state(&inst.data_dir).synced_generation,
+            hosting: self.rt(|r| r.sessions.contains_key(&inst.id)),
+        })
+    }
+
+    /// Escribe nuestro `members/<id>.json`. Sin errores hacia fuera: es solo informativo.
+    pub async fn write_presence(&self, id: &str) {
+        let Ok(inst) = self.instance(id) else { return };
+        if self.rt(|r| r.status.get(id).map(|s| s.removed).unwrap_or(false)) {
+            return;
+        }
+        let Ok((store, _)) = self.store_for(&inst) else { return };
+        let Ok(dev) = self.device_id() else { return };
+        let joined = match self.rt(|r| r.joined.get(id).copied()) {
+            Some(j) => j,
+            None => {
+                let j = presence::read_own(&*store, &dev).await.map(|m| m.joined_at).unwrap_or_else(Utc::now);
+                self.rt(|r| r.joined.insert(id.to_string(), j));
+                j
+            }
+        };
+        let Ok(m) = self.my_member_file(&inst, joined) else { return };
+        let sig = (m.name.clone(), m.local_generation, m.hosting);
+        let skip = self.rt(|r| r.pres_last.get(id).map(|(t, s)| *s == sig && t.elapsed() < Duration::from_secs(10)).unwrap_or(false));
+        if skip {
+            return;
+        }
+        if presence::write_member(&*store, &m).await.is_ok() {
+            self.rt(|r| r.pres_last.insert(id.to_string(), (Instant::now(), sig)));
+        }
+    }
+
+    /// Vuelve a leer la lista de miembros (limitado: la interfaz pide cada 60 s; de fondo cada ~3 min).
+    pub async fn refresh_members(&self, id: &str, from_ui: bool) {
+        let min = if from_ui { MEMBERS_REFRESH_UI } else { MEMBERS_REFRESH_BG };
+        let recent = self.rt(|r| r.members_at.get(id).map(|t| t.elapsed() < min).unwrap_or(false));
+        if recent {
+            return;
+        }
+        let Ok(inst) = self.instance(id) else { return };
+        let Ok((store, _)) = self.store_for(&inst) else { return };
+        let Ok(dev) = self.device_id() else { return };
+        self.rt(|r| r.members_at.insert(id.to_string(), Instant::now()));
+        let mut cache = self.rt(|r| r.member_cache.remove(id)).unwrap_or_default();
+        let listing = presence::list_members(&*store, &mut cache).await;
+        self.rt(|r| r.member_cache.insert(id.to_string(), cache));
+        let Ok(listing) = listing else { return };
+        let now = Utc::now();
+        let removed = listing.removed.contains(&dev);
+        let mut files = listing.members;
+        // Yo siempre aparezco con datos al instante, aunque mi fichero aún no se haya escrito.
+        if !removed {
+            let joined = self.rt(|r| r.joined.get(id).copied()).unwrap_or(now);
+            if let Ok(mine) = self.my_member_file(&inst, joined) {
+                match files.iter_mut().find(|m| m.device_id == dev) {
+                    Some(m) => {
+                        m.last_seen = now;
+                        m.local_generation = mine.local_generation;
+                        m.hosting = mine.hosting;
+                        m.name = mine.name;
+                    }
+                    None => files.push(mine),
+                }
+            }
+        } else {
+            files.retain(|m| m.device_id != dev);
+        }
+        let (holder, head_gen) = self.rt(|r| {
+            let s = r.status.get(id);
+            let holder = s.and_then(|s| s.host.as_ref()).filter(|h| !h.stale).map(|h| h.device_id.clone());
+            (holder, s.and_then(|s| s.remote.as_ref()).map(|x| x.generation))
+        });
+        let mut views: Vec<MemberView> = files.iter().map(|m| presence::view(m, &dev, now, holder.as_deref(), head_gen)).collect();
+        presence::sort_views(&mut views);
+        self.update(id, None, |s| {
+            s.members = views;
+            s.removed = removed;
+        });
+    }
+
+    pub async fn refresh_members_ui(&self, id: &str) -> Res<()> {
+        self.instance(id)?;
+        self.refresh_members(id, true).await;
+        Ok(())
+    }
+
+    /// El dueño quita a alguien de la lista (no revoca su acceso al bucket).
+    pub async fn remove_member(&self, id: &str, device_id: &str) -> Res<()> {
+        let inst = self.instance(id)?;
+        if inst.shared.as_ref().map(|s| s.role != SharedRole::Owner).unwrap_or(true) {
+            return Err("Solo quien creó el grupo puede quitar miembros".into());
+        }
+        if device_id == self.device_id()? {
+            return Err("No puedes quitarte a ti mismo; usa «Dejar de compartir»".into());
+        }
+        let (store, _) = self.store_for(&inst)?;
+        presence::remove_member(&*store, device_id).await.map_err(|e| e.to_string())?;
+        self.refresh_members(id, true).await;
+        Ok(())
+    }
+
+    /// Publica en `lock.json` cómo unirse, cuando el servidor ya está listo.
+    pub async fn publish_host_info(&self, id: &str) -> Res<()> {
+        let inst = self.instance(id)?;
+        let (store, cfg) = self.store_for(&inst)?;
+        let st = self.st();
+        let p = st.registry.get(&inst.provider)?;
+        let Some(info) = hostinfo::collect(p, &inst, &self.device_name(), true).await else { return Ok(()) };
+        let gate = Self::gate(&self.inner.locks, id);
+        let _g = gate.lock().await;
+        let Some(sess) = self.rt(|r| r.sessions.get(id).cloned()) else { return Ok(()) };
+        if sess.lost {
+            return Ok(());
+        }
+        let mut lock = sess.lock.clone();
+        lock.host_info = Some(info);
+        match clock::heartbeat(&*store, &mut lock, &sess.etag, Utc::now(), cfg.atomic_lock).await {
+            Ok(Beat::Ok(etag)) => {
+                self.rt(|r| {
+                    if let Some(s) = r.sessions.get_mut(id) {
+                        s.etag = etag;
+                        s.lock = lock;
+                    }
+                });
+                self.kick_presence(id);
+                Ok(())
+            }
+            Ok(Beat::Lost) => Ok(()), // el siguiente latido lo detecta y avisa
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     // ---------- invitaciones ----------
 
     pub fn create_invite(&self, id: &str) -> Res<String> {
@@ -1077,6 +1368,8 @@ impl CloudManager {
                 admin_password: inv.admin_password.clone(),
                 auto_update_on_start: true,
                 extra_args: vec![],
+                memory_gb: None,
+                use_official_script: false,
                 created_at: Utc::now(),
                 shared: Some(SharedInfo {
                     group_id: inv.group_id.clone(),
@@ -1092,7 +1385,16 @@ impl CloudManager {
             let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
             return Err(e);
         }
+        // Si el dueño nos había quitado antes, volver a entrar con un código lo anula.
+        if let Ok(inst) = self.instance(&id) {
+            if let Ok((store, _)) = self.store_for(&inst) {
+                if let Ok(dev) = self.device_id() {
+                    let _ = store.delete(&presence::removed_key(&dev)).await;
+                }
+            }
+        }
         self.poll_all().await;
+        self.write_presence(&id).await;
         Ok(id)
     }
 
@@ -1103,6 +1405,10 @@ impl CloudManager {
             return Err("Detén el servidor y espera a que termine la subida antes".into());
         }
         let g = inst.shared.as_ref().map(|s| s.group_id.clone()).unwrap_or_default();
+        // Se borra nuestro fichero de miembro (si no hay red, se queda hasta que alguien lo limpie).
+        if let (Ok((store, _)), Ok(dev)) = (self.store_for(&inst), self.device_id()) {
+            let _ = tokio::time::timeout(Duration::from_secs(6), presence::delete_member(&*store, &dev)).await;
+        }
         self.st().store.write(|c| {
             if let Some(i) = c.instances.iter_mut().find(|i| i.id == id) {
                 i.shared = None;
@@ -1115,6 +1421,10 @@ impl CloudManager {
         self.rt(|r| {
             r.status.remove(id);
             r.stores.remove(&g);
+            r.member_cache.remove(id);
+            r.members_at.remove(id);
+            r.joined.remove(id);
+            r.pres_last.remove(id);
         });
         self.emit(false);
         Ok(())
