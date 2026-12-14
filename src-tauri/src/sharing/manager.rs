@@ -762,6 +762,7 @@ impl SyncManager {
                     role: SharedRole::Owner,
                     peers: vec![],
                     sync_mode: SyncMode::Syncthing,
+                    auto_pull: true,
                 });
                 Ok(())
             })
@@ -848,6 +849,7 @@ impl SyncManager {
                     role: SharedRole::Member,
                     peers: vec![Peer { device_id: inv.owner_device_id.clone(), name: inv.owner_name.clone() }],
                     sync_mode: SyncMode::Syncthing,
+                    auto_pull: true,
                 }),
             });
             Ok(())

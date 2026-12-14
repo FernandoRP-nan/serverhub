@@ -1,11 +1,14 @@
 mod cloud;
 mod config;
 mod commands;
+mod firewall;
 mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
 mod models;
+mod netdiag;
+mod netprobe;
 mod orphan;
 mod process;
 mod providers;
@@ -61,6 +64,7 @@ pub fn run() {
             app.state::<AppState>().sync.spawn_loop();
             app.state::<AppState>().cloud.resume_sessions();
             app.state::<AppState>().cloud.spawn_loop();
+            app.state::<AppState>().cloud.spawn_auto_pull_loop();
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -191,6 +195,11 @@ pub fn run() {
             cloud::cloud_remove_member,
             cloud::cloud_force_release,
             commands::get_host_info,
+            firewall::get_firewall_status,
+            firewall::allow_firewall,
+            netprobe::probe_connection,
+            cloud::cloud_check_now,
+            cloud::cloud_set_auto_pull,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

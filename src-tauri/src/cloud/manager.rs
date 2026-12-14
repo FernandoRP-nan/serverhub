@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 type Res<T> = Result<T, String>;
 
+const AUTO_PULL_EVERY: Duration = Duration::from_secs(180);
 const POLL_EVERY: Duration = Duration::from_secs(60);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(60);
 const PRESENCE_EVERY: Duration = Duration::from_secs(120);
@@ -154,6 +155,35 @@ struct Inner {
 pub struct CloudManager {
     app: AppHandle,
     inner: Arc<Inner>,
+}
+
+/// Entradas de la decisión de descargar sola la última versión.
+pub struct PullCtx {
+    pub status: crate::process::ServerStatus,
+    /// Tenemos el bloqueo (servidor arrancando/parado con subida pendiente) o una subida en curso.
+    pub holds_lock: bool,
+    /// Otra operación de nube en curso para este servidor.
+    pub busy: bool,
+    pub head_gen: Option<u64>,
+    pub local_gen: u64,
+    pub have_data: bool,
+    /// Pulsado a mano («Comprobar ahora»): ignora el interruptor.
+    pub manual: bool,
+    pub toggle: bool,
+}
+
+/// ¿Descargar ahora la versión de la nube? Nunca con el servidor activo ni con el bloqueo en nuestras manos.
+pub fn should_auto_pull(c: &PullCtx) -> bool {
+    if c.status.is_active() || c.holds_lock || c.busy {
+        return false;
+    }
+    if !c.manual && !c.toggle {
+        return false;
+    }
+    match c.head_gen {
+        None => false,
+        Some(h) => h > c.local_gen || !c.have_data,
+    }
 }
 
 pub enum StartPrep {
@@ -368,6 +398,92 @@ impl CloudManager {
                 tokio::time::sleep(PRESENCE_EVERY).await;
             }
         });
+    }
+
+    /// Cada pocos minutos, descarga las versiones nuevas de los grupos que lo tienen activado.
+    pub fn spawn_auto_pull_loop(&self) {
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            loop {
+                for inst in me.cloud_instances() {
+                    let _ = me.sync_latest(&inst.id, false).await;
+                }
+                tokio::time::sleep(AUTO_PULL_EVERY).await;
+            }
+        });
+    }
+
+    /// Comprueba la nube y descarga la última versión si procede. `manual` = botón «Comprobar ahora»
+    /// (ignora el interruptor y espera si hay otra operación). Devuelve la versión descargada.
+    pub async fn sync_latest(&self, id: &str, manual: bool) -> Res<Option<u64>> {
+        let inst = self.instance(id)?;
+        let gate = Self::gate(&self.inner.ops, id);
+        let _g = if manual {
+            gate.lock().await
+        } else {
+            match gate.try_lock() {
+                Ok(g) => g,
+                Err(_) => return Ok(None),
+            }
+        };
+        let (store, _cfg) = self.store_for(&inst)?;
+        self.poll_one(&inst).await;
+        let head = engine::read_head(&*store).await.map_err(|e| e.to_string())?.map(|(h, _)| h.generation);
+        let toggle = inst.shared.as_ref().map(|s| s.auto_pull).unwrap_or(true);
+        let c = PullCtx {
+            status: self.st().procs.status(id),
+            holds_lock: self.rt(|r| r.sessions.contains_key(id) || r.finishing.contains(id)),
+            busy: self.rt(|r| r.status.get(id).map(|s| matches!(s.phase.as_str(), "acquiring" | "pulling" | "pushing")).unwrap_or(false)),
+            head_gen: head,
+            local_gen: engine::read_state(&inst.data_dir).synced_generation,
+            have_data: self.have_data(&inst),
+            manual,
+            toggle,
+        };
+        if !should_auto_pull(&c) {
+            return Ok(None);
+        }
+        self.set_phase(id, "pulling", "Descargando la última versión…");
+        match self.run_pull(&inst, &*store, None).await {
+            Ok(out) => {
+                let other = self.rt(|r| r.status.get(id).and_then(|s| s.host.as_ref().map(|h| !h.is_me && !h.stale)).unwrap_or(false));
+                let mut text = format!("Actualizado a la versión {}", out.generation);
+                if other {
+                    text.push_str(" (última versión subida; quien lo hospeda aún puede tener cambios nuevos)");
+                }
+                if out.backed_up > 0 {
+                    text.push_str(&format!(". {} archivo(s) tuyos se guardaron en .serverhub/cloud-backup", out.backed_up));
+                }
+                self.update(id, None, |s| s.last_result = Some(text));
+                self.set_phase(id, "idle", "");
+                self.poll_one(&inst).await;
+                self.kick_presence(id);
+                let _ = self.app.emit("cloud-pulled", serde_json::json!({ "id": id }));
+                Ok(Some(out.generation))
+            }
+            Err(e) => {
+                if manual {
+                    self.fail(id, &e, false);
+                    Err(e)
+                } else {
+                    self.set_phase(id, "idle", "");
+                    self.update(id, None, |s| s.last_result = Some(format!("No se pudo descargar la versión nueva: {e}")));
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    pub fn set_auto_pull(&self, id: &str, enabled: bool) -> Res<()> {
+        self.instance(id)?;
+        self.st().store.write(|c| {
+            let i = c.instances.iter_mut().find(|i| i.id == id).ok_or("Servidor no encontrado")?;
+            if let Some(s) = i.shared.as_mut() {
+                s.auto_pull = enabled;
+            }
+            Ok(())
+        })
     }
 
     fn cloud_instances(&self) -> Vec<ServerInstance> {
@@ -915,6 +1031,7 @@ impl CloudManager {
                     role: SharedRole::Owner,
                     peers: vec![],
                     sync_mode: SyncMode::Cloud,
+                    auto_pull: true,
                 });
                 Ok(())
             })
@@ -1293,7 +1410,7 @@ impl CloudManager {
         let (store, cfg) = self.store_for(&inst)?;
         let st = self.st();
         let p = st.registry.get(&inst.provider)?;
-        let Some(info) = hostinfo::collect(p, &inst, &self.device_name(), true).await else { return Ok(()) };
+        let Some(info) = hostinfo::collect(p, &inst, &self.device_name(), true, st.procs.status(id) == crate::process::ServerStatus::Running).await else { return Ok(()) };
         let gate = Self::gate(&self.inner.locks, id);
         let _g = gate.lock().await;
         let Some(sess) = self.rt(|r| r.sessions.get(id).cloned()) else { return Ok(()) };
@@ -1377,6 +1494,7 @@ impl CloudManager {
                     role: SharedRole::Member,
                     peers: vec![Peer { device_id: String::new(), name: inv.owner_name.clone() }],
                     sync_mode: SyncMode::Cloud,
+                    auto_pull: true,
                 }),
             });
             Ok(())
@@ -1428,5 +1546,50 @@ impl CloudManager {
         });
         self.emit(false);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+    use crate::process::ServerStatus as S;
+
+    fn base() -> PullCtx {
+        PullCtx { status: S::Stopped, holds_lock: false, busy: false, head_gen: Some(5), local_gen: 3, have_data: true, manual: false, toggle: true }
+    }
+
+    #[test]
+    fn pulls_when_stopped_and_behind() {
+        assert!(should_auto_pull(&base()));
+        for st in [S::Stopped, S::Crashed, S::UpdateFailed] {
+            assert!(should_auto_pull(&PullCtx { status: st, ..base() }));
+        }
+    }
+
+    #[test]
+    fn never_while_active() {
+        for st in [S::Starting, S::Running, S::Stopping, S::Updating] {
+            assert!(!should_auto_pull(&PullCtx { status: st, manual: true, ..base() }));
+        }
+    }
+
+    #[test]
+    fn never_while_locked_or_busy() {
+        assert!(!should_auto_pull(&PullCtx { holds_lock: true, manual: true, ..base() }));
+        assert!(!should_auto_pull(&PullCtx { busy: true, manual: true, ..base() }));
+    }
+
+    #[test]
+    fn generations() {
+        assert!(!should_auto_pull(&PullCtx { local_gen: 5, ..base() }));
+        assert!(!should_auto_pull(&PullCtx { local_gen: 9, ..base() }));
+        assert!(!should_auto_pull(&PullCtx { head_gen: None, ..base() }));
+        assert!(should_auto_pull(&PullCtx { local_gen: 5, have_data: false, ..base() }));
+    }
+
+    #[test]
+    fn toggle_only_gates_background() {
+        assert!(!should_auto_pull(&PullCtx { toggle: false, ..base() }));
+        assert!(should_auto_pull(&PullCtx { toggle: false, manual: true, ..base() }));
     }
 }

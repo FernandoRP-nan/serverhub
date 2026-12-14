@@ -43,7 +43,7 @@ export interface ServerInstance {
 
 export interface Peer { deviceId: string; name: string }
 export type SyncMode = "cloud" | "syncthing";
-export interface SharedInfo { groupId: string; folderId: string; role: "owner" | "member"; peers: Peer[]; syncMode?: SyncMode }
+export interface SharedInfo { groupId: string; folderId: string; role: "owner" | "member"; peers: Peer[]; syncMode?: SyncMode; autoPull?: boolean }
 
 export interface InstanceInfo extends ServerInstance {
   status: ServerStatus;
@@ -162,7 +162,14 @@ export interface HostInfo {
   publicName: string;
   upnpEnabled: boolean | null;
   steamHint: string;
+  ready?: boolean;
+  upnpStatus?: "ok" | "failed" | "unavailable" | null;
+  gatewayExternalIp?: string | null;
+  cgnatSuspected?: boolean;
 }
+export interface FirewallStatus { kind: "windows" | "firewalld" | "none"; allowed: boolean; ports: string }
+export interface ProbeTarget { addr: string; ok: boolean; rttMs: number | null; pong: boolean }
+export interface ProbeResult { public: ProbeTarget | null; lan: ProbeTarget | null }
 export interface CloudHost {
   deviceId: string; name: string; startedAt: string; heartbeatAt: string; isMe: boolean; stale: boolean;
   info: HostInfo | null;

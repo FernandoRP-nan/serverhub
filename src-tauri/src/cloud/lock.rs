@@ -6,6 +6,7 @@ use crate::sharing::lock::{decide_lock, HostLock, LockDecision};
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Acquire {
     /// Bloqueo nuestro; `etag` identifica la versión que escribimos.
     Acquired { etag: String, lock: CloudLock },

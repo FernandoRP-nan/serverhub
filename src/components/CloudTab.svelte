@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../lib/api";
-  import { run, sharing, cloudStatus, toast, refresh, ago } from "../lib/store.svelte";
+  import { run, sharing, cloudStatus, toast, refresh, refreshOne, ago } from "../lib/store.svelte";
   import CloudForm from "./CloudForm.svelte";
   import JoinCard from "./JoinCard.svelte";
   import type { CloudInput, InstanceInfo, MemberView, TestReport, VersionInfo } from "../lib/types";
@@ -57,7 +57,18 @@
     busy = false;
   };
   const retry = async () => { busy = true; await run(() => api.cloudRetryPush(inst.id)); busy = false; };
-  const check = () => run(() => api.cloudRefresh(inst.id));
+  const check = async () => {
+    busy = true;
+    const g = await run(() => api.cloudCheckNow(inst.id));
+    busy = false;
+    if (g === undefined) return;
+    toast(g == null ? "Ya tienes la última versión" : `Actualizado a la versión ${g}`, "ok");
+  };
+  const autoPull = $derived(sh?.autoPull !== false);
+  const setAutoPull = async (e: Event) => {
+    const on = (e.currentTarget as HTMLInputElement).checked;
+    if ((await run(() => api.cloudSetAutoPull(inst.id, on))) !== undefined) await refreshOne(inst.id);
+  };
 
   // credenciales
   let editing = $state(false);
@@ -116,7 +127,7 @@
           {:else}todavía vacía{/if}
         </span>
         <span class="dim">Tu copia</span>
-        <span>{cs.remote && cs.localGeneration >= cs.remote.generation ? "al día" : cs.remote ? `versión ${cs.localGeneration} (se actualizará al iniciar)` : "—"}</span>
+        <span>{cs.remote && cs.localGeneration >= cs.remote.generation ? "al día" : cs.remote ? `versión ${cs.localGeneration} (se descarga sola con el servidor parado)` : "—"}</span>
       </div>
       {#if working}
         <div class="bar"><div style="width:{cs.percent}%"></div></div>
@@ -130,8 +141,9 @@
       {#if !cs.atomicLock}
         <div class="notice small">Este almacén no admite bloqueo atómico: si dos personas pulsan «Iniciar» en el mismo segundo podrían pisarse.</div>
       {/if}
+      <label class="small"><input type="checkbox" checked={autoPull} onchange={setAutoPull} /> Descargar versiones nuevas automáticamente</label>
       <div class="row">
-        <button class="ghost" onclick={check}>Comprobar ahora</button>
+        <button class="ghost" onclick={check} disabled={busy || locked}>Comprobar ahora</button>
         {#if oldOwn}
           <button onclick={() => forceRelease("Se liberará el servidor que quedó reservado a tu nombre. ¿Continuar?")} disabled={busy}>Liberar candado</button>
         {/if}

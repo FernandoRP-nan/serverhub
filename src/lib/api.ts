@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CloudInput, CloudStatus, HostInfo, TestReport, VersionInfo,
+  CloudInput, CloudStatus, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
 } from "./types";
@@ -69,6 +69,12 @@ export const api = {
   cloudRefreshMembers: (id: string) => invoke<CloudStatus[]>("cloud_refresh_members", { id }),
   cloudRemoveMember: (id: string, deviceId: string) => invoke<void>("cloud_remove_member", { id, deviceId }),
   cloudForceRelease: (id: string) => invoke<void>("cloud_force_release", { id }),
+  getFirewallStatus: (id: string) => invoke<FirewallStatus>("get_firewall_status", { id }),
+  allowFirewall: (id: string) => invoke<FirewallStatus>("allow_firewall", { id }),
+  probeConnection: (host: string | null, lanIp: string | null, port: number) =>
+    invoke<ProbeResult>("probe_connection", { host, lanIp, port }),
+  cloudCheckNow: (id: string) => invoke<number | null>("cloud_check_now", { id }),
+  cloudSetAutoPull: (id: string, enabled: boolean) => invoke<void>("cloud_set_auto_pull", { id, enabled }),
   getHostInfo: (id: string, withPublicIp: boolean) => invoke<HostInfo | null>("get_host_info", { id, withPublicIp }),
   cloudRestore: (id: string, generation: number) => invoke<void>("cloud_restore", { id, generation }),
 };
@@ -86,6 +92,8 @@ export const events = {
     listen<SharingSnapshot>("sharing-update", (e) => cb(e.payload)),
   onCloud: (cb: (e: CloudStatus[]) => void): Promise<UnlistenFn> =>
     listen<CloudStatus[]>("cloud-update", (e) => cb(e.payload)),
+  onCloudPulled: (cb: (e: { id: string }) => void): Promise<UnlistenFn> =>
+    listen<{ id: string }>("cloud-pulled", (e) => cb(e.payload)),
   onHandoffDone: (cb: (e: HandoffDoneEvent) => void): Promise<UnlistenFn> =>
     listen<HandoffDoneEvent>("handoff-done", (e) => cb(e.payload)),
   /** Pulsaron "Salir" en la bandeja con servidores en marcha: preguntar al usuario. */

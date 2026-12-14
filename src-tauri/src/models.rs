@@ -76,6 +76,13 @@ pub struct SharedInfo {
     pub peers: Vec<Peer>,
     #[serde(default)]
     pub sync_mode: SyncMode,
+    /// Nube: descargar solas las versiones nuevas cuando el servidor está parado.
+    #[serde(default = "yes")]
+    pub auto_pull: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Ajustes del Syncthing embebido.

@@ -30,6 +30,18 @@ pub struct HostInfo {
     pub upnp_enabled: Option<bool>,
     #[serde(default)]
     pub steam_hint: String,
+    /// El servidor ya mostró su línea de "listo" (se puede entrar).
+    #[serde(default)]
+    pub ready: bool,
+    /// Resultado del UPnP de ServerHub: "ok" | "failed" | "unavailable" (`None` = aún no se intentó).
+    #[serde(default)]
+    pub upnp_status: Option<String>,
+    /// IP externa que declara el router.
+    #[serde(default)]
+    pub gateway_external_ip: Option<String>,
+    /// Posible CGNAT / doble NAT: los amigos no podrán conectarse directamente.
+    #[serde(default)]
+    pub cgnat_suspected: bool,
 }
 
 pub const STEAM_HINT: &str = "También puedes invitar desde Steam: Shift+Tab → amigos → Invitar a la partida.";
@@ -76,9 +88,10 @@ pub async fn public_ip() -> Option<String> {
 }
 
 /// Compone la información de conexión (`None` si el juego no la ofrece).
-pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &str, with_public_ip: bool) -> Option<HostInfo> {
+pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &str, with_public_ip: bool, ready: bool) -> Option<HostInfo> {
     let c = p.connection_info(inst)?;
     let public_ip = if with_public_ip { public_ip().await } else { None };
+    let up = crate::netdiag::get(&inst.id);
     Some(HostInfo {
         host_name: host_name.to_string(),
         public_ip,
@@ -89,6 +102,10 @@ pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &st
         public_name: c.public_name,
         upnp_enabled: c.upnp,
         steam_hint: STEAM_HINT.to_string(),
+        ready,
+        upnp_status: up.as_ref().map(|u| u.status.clone()),
+        gateway_external_ip: up.as_ref().and_then(|u| u.gateway_external_ip.clone()),
+        cgnat_suspected: up.map(|u| u.cgnat_suspected).unwrap_or(false),
     })
 }
 

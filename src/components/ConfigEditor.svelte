@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api } from "../lib/api";
+  import { api, events } from "../lib/api";
   import { run, isActive, isCloud, editing } from "../lib/store.svelte";
   import type { ConfigDoc, ConfigField, ConfigSection, FieldValue, InstanceInfo } from "../lib/types";
   import FieldRow from "./FieldRow.svelte";
@@ -32,7 +32,12 @@
     loading = false;
     doc = docs?.find((d) => d.id === docId) ?? null;
   }
-  onMount(load);
+  onMount(() => {
+    load();
+    // Tras descargar una versión nueva de la nube, los valores cambian: se vuelve a leer.
+    const un = events.onCloudPulled((e) => { if (e.id === inst.id && !editing.dirty) load(); });
+    return () => { un.then((f) => f()); };
+  });
 
   const sections = $derived(doc?.sections ?? []);
   const same = (a: FieldValue | null, b: FieldValue | null) =>

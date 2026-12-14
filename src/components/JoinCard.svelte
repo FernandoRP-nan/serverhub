@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { run, toast, isActive } from "../lib/store.svelte";
-  import type { HostInfo, InstanceInfo } from "../lib/types";
+  import type { FirewallStatus, HostInfo, InstanceInfo, ProbeResult } from "../lib/types";
 
   /** `host`: lo calcula este PC; `guest`: lo publicó quien hospeda. */
   let { inst, mode, info: given = null, compact = false }:
@@ -16,8 +16,13 @@
   const active = $derived(isActive(inst.status));
   const ip = $derived(info?.publicIp ?? null);
 
+  let fw = $state<FirewallStatus | null>(null);
+  let fwBusy = $state(false);
   async function load() {
-    if (mode === "host") local = (await run(() => api.getHostInfo(inst.id, active))) ?? null;
+    if (mode === "host") {
+      local = (await run(() => api.getHostInfo(inst.id, active))) ?? null;
+      fw = (await api.getFirewallStatus(inst.id).catch(() => null)) ?? null;
+    }
     const s = await run(() => api.getSettings(inst.id));
     password = s?.Password ?? "";
   }
@@ -28,6 +33,33 @@
     try { await navigator.clipboard.writeText(t); toast("Copiado", "ok"); }
     catch { toast("No se pudo copiar: selecciona el texto y cópialo a mano"); }
   };
+  // El resultado de UPnP llega unos segundos después de que el servidor esté listo.
+  $effect(() => {
+    if (mode !== "host" || !active || local?.upnpStatus) return;
+    const h = setInterval(load, 5000);
+    return () => clearInterval(h);
+  });
+  const allowFw = async () => {
+    fwBusy = true;
+    const r = await run(() => api.allowFirewall(inst.id), "Firewall configurado");
+    if (r) fw = r;
+    fwBusy = false;
+  };
+  const ready = $derived(mode === "guest" ? info?.ready !== false : active && info?.ready === true);
+
+  let probing = $state(false);
+  let probe = $state<ProbeResult | null>(null);
+  const runProbe = async () => {
+    if (!info) return;
+    probing = true;
+    probe = null;
+    probe = (await run(() => api.probeConnection(info.publicIp, null, info.udpPort))) ?? null;
+    probing = false;
+  };
+  const hostHint = $derived(
+    info?.cgnatSuspected ? "El proveedor del anfitrión usa CGNAT: no podréis conectar directamente."
+    : info?.upnpStatus === "failed" || info?.upnpStatus === "unavailable" ? "Su router no abre puertos solo (UPnP): debe redirigir los puertos UDP."
+    : "El anfitrión debe permitir Java en su Firewall y revisar UPnP / los puertos del router.");
   const enableUpnp = async () => {
     if ((await run(() => api.setSettings(inst.id, { UPnP: "true" }), "UPnP activado")) !== undefined) await load();
   };
@@ -36,9 +68,30 @@
 {#if info}
   <div class="card">
     <div class="top">
-      <h3>{mode === "host" ? (active ? "Comparte estos datos" : "Datos de conexión") : `Cómo unirse a ${info.hostName}`}</h3>
+      <h3>{mode === "host" ? (active ? "Comparte estos datos" : "Datos de conexión") : `Cómo unirse a ${info.hostName}`}
+        {#if mode === "guest" || active}<span class="badge {ready ? 'ok' : 'wait'}">{ready ? "Listo para entrar" : "Iniciando…"}</span>{/if}</h3>
       {#if compact}<button class="ghost" onclick={() => (open = !open)}>{open ? "Ocultar" : "Cómo unirse"}</button>{/if}
     </div>
+
+    {#if mode === "host" && fw && fw.kind !== "none" && !fw.allowed}
+      <div class="notice small">
+        {#if fw.kind === "windows"}
+          El Firewall de Windows puede estar bloqueando las conexiones de tus amigos a Java.
+        {:else}
+          El firewall (firewalld) no permite los puertos UDP {fw.ports}: tus amigos no podrán entrar.
+        {/if}
+        <button onclick={allowFw} disabled={fwBusy}>{fw.kind === "windows" ? "Permitir en el Firewall" : "Abrir puertos"}</button>
+      </div>
+    {/if}
+    {#if mode === "host" && active && info.upnpStatus}
+      {#if info.cgnatSuspected}
+        <div class="notice bad small">Tu proveedor usa CGNAT: tus amigos no podrán conectarse directamente.</div>
+      {:else if info.upnpStatus === "ok"}
+        <p class="small okt">Router: puertos abiertos automáticamente ✓</p>
+      {:else}
+        <div class="notice small">Tu router no permite abrir puertos automáticamente (UPnP desactivado): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
+      {/if}
+    {/if}
 
     {#if mode === "host" && info.upnpEnabled === false}
       <div class="notice small">
@@ -74,6 +127,16 @@
         <li>Pon la IP {ip ?? "del anfitrión"}, puerto <b class="mono">{info.port}</b>{info.serverPasswordRequired ? ", la contraseña del servidor" : ""}, y tu usuario y contraseña de cuenta del servidor.</li>
         <li>Si no conecta: el anfitrión debe tener abiertos en el router los puertos UDP <b class="mono">{info.port}</b> y <b class="mono">{info.udpPort}</b> (o UPnP activado). {info.steamHint}</li>
       </ol>
+      {#if mode === "guest"}
+        <div class="row">
+          <button onclick={runProbe} disabled={probing || !ip}>{probing ? "Probando…" : "Probar conexión"}</button>
+          {#if probe?.public?.ok}
+            <span class="okt small">El servidor responde ✓ ({probe.public.rttMs} ms)</span>
+          {:else if probe}
+            <span class="small">No responde: {hostHint}</span>
+          {:else}<span class="hint">Comprueba que el puerto UDP {info.udpPort} es alcanzable desde aquí.</span>{/if}
+        </div>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -87,4 +150,7 @@
   .row .dim { min-width: 150px; }
   .steps { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--dim); }
   .notice button { margin-left: 6px; }
+  .badge { font-size: 10.5px; font-weight: 500; padding: 1px 8px; border-radius: 99px; margin-left: 8px; border: 1px solid var(--line-2); }
+  .badge.ok, .okt { color: var(--ok); }
+  .badge.wait { color: var(--warn); }
 </style>

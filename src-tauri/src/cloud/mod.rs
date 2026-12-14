@@ -34,6 +34,17 @@ pub async fn cloud_refresh(s: State<'_, AppState>, id: Option<String>) -> Res<Ve
     Ok(s.cloud.refresh(id).await)
 }
 
+/// «Comprobar ahora»: mira la nube y descarga la última versión si procede. Devuelve la versión descargada.
+#[tauri::command]
+pub async fn cloud_check_now(s: State<'_, AppState>, id: String) -> Res<Option<u64>> {
+    s.cloud.sync_latest(&id, true).await
+}
+
+#[tauri::command]
+pub fn cloud_set_auto_pull(s: State<'_, AppState>, id: String, enabled: bool) -> Res<()> {
+    s.cloud.set_auto_pull(&id, enabled)
+}
+
 #[tauri::command]
 pub async fn cloud_test(s: State<'_, AppState>, input: CloudInput) -> Res<TestReport> {
     s.cloud.test(&input).await

@@ -427,7 +427,8 @@ pub fn set_settings(s: State<'_, AppState>, id: String, values: HashMap<String, 
 pub async fn get_host_info(s: State<'_, AppState>, id: String, with_public_ip: bool) -> Res<Option<crate::hostinfo::HostInfo>> {
     let inst = s.store.read(|c| c.instance(&id).cloned())?;
     let p = provider(&s, &inst.provider)?;
-    Ok(crate::hostinfo::collect(p, &inst, &s.sync.device_name(), with_public_ip).await)
+    let ready = s.procs.status(&id) == ServerStatus::Running;
+    Ok(crate::hostinfo::collect(p, &inst, &s.sync.device_name(), with_public_ip, ready).await)
 }
 
 #[tauri::command]
@@ -619,7 +620,7 @@ pub enum StartOutcome {
 }
 
 #[tauri::command]
-pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Option<bool>) -> Res<StartOutcome> {
+pub async fn start_instance(app: AppHandle, s: State<'_, AppState>, id: String, confirmed: Option<bool>) -> Res<StartOutcome> {
     use crate::sharing::eval::StartEval;
     let (shared, cloud) = s.store.read(|c| {
         c.instance(&id).map(|i| (crate::sharing::manager::is_syncthing(i), crate::cloud::manager::is_cloud(i)))
@@ -654,6 +655,7 @@ pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Optio
         }
         return Err(e);
     }
+    crate::netdiag::spawn_session(app, id.clone());
     if shared {
         s.sync.begin_hosting(id, false);
     } else if cloud {

@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.3.2
+- Diagnóstico de conexión del anfitrión: aviso y botón «Permitir en el Firewall» (Windows) o para abrir los puertos en firewalld (Linux), con permisos de administrador solo al pulsar.
+- UPnP propio: ServerHub abre los puertos UDP en el router mientras el servidor corre y avisa si el router no lo permite o si el proveedor usa CGNAT.
+- «Probar conexión» para quien se une: comprueba si el servidor responde por UDP y cuánto tarda.
+- La tarjeta «Cómo unirse» muestra «Listo para entrar» solo cuando el servidor ya arrancó.
+- «Comprobar ahora» y una comprobación automática cada 3 minutos descargan la última versión del mundo (con el servidor parado). Interruptor por grupo «Descargar versiones nuevas automáticamente».
+- Tras descargar, el editor de configuración muestra los valores nuevos.
+
 ## 0.3.1
 - Corrige el arranque en Windows: el servidor no encontraba la clase principal (ClassNotFoundException) porque no se expandía %PZ_CLASSPATH% del script oficial; ahora se valida el classpath y se muestra el comando en la consola.
 
