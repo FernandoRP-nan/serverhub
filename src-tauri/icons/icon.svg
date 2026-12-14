@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232a33"/>
+      <stop offset="1" stop-color="#12161b"/>
+    </linearGradient>
+    <linearGradient id="unit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4552"/>
+      <stop offset="1" stop-color="#2b343e"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="none" stroke="#3a4552" stroke-width="8"/>
+  <!-- rack units -->
+  <rect x="192" y="216" width="640" height="168" rx="36" fill="url(#unit)"/>
+  <rect x="192" y="428" width="640" height="168" rx="36" fill="url(#unit)"/>
+  <rect x="192" y="640" width="640" height="168" rx="36" fill="url(#unit)"/>
+  <!-- vents -->
+  <g fill="#161b21">
+    <rect x="256" y="276" width="220" height="14" rx="7"/><rect x="256" y="310" width="220" height="14" rx="7"/>
+    <rect x="256" y="488" width="220" height="14" rx="7"/><rect x="256" y="522" width="220" height="14" rx="7"/>
+    <rect x="256" y="700" width="220" height="14" rx="7"/><rect x="256" y="734" width="220" height="14" rx="7"/>
+  </g>
+  <!-- status lights -->
+  <circle cx="692" cy="300" r="26" fill="#f5a524"/>
+  <circle cx="692" cy="300" r="46" fill="#f5a524" opacity=".18"/>
+  <circle cx="772" cy="300" r="14" fill="#566272"/>
+  <circle cx="692" cy="512" r="26" fill="#f5a524"/>
+  <circle cx="772" cy="512" r="14" fill="#566272"/>
+  <circle cx="692" cy="724" r="26" fill="#566272"/>
+  <circle cx="772" cy="724" r="14" fill="#566272"/>
+</svg>

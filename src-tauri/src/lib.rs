@@ -1,0 +1,176 @@
+mod commands;
+mod import;
+mod logfile;
+mod models;
+mod orphan;
+mod process;
+mod providers;
+mod sharing;
+mod steam;
+mod store;
+mod util;
+mod vdf;
+
+use commands::AppState;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .setup(|app| {
+            let (store, _existed) = store::Store::load(&store::Store::default_path())?;
+            commands::first_run_import(&store);
+            app.manage(AppState {
+                store,
+                procs: process::ProcessManager::new(app.handle().clone()),
+                registry: providers::Registry::new(),
+                sync: sharing::SyncManager::new(app.handle().clone()),
+            });
+
+            let known: Vec<String> = app
+                .state::<AppState>()
+                .store
+                .read(|c| c.instances.iter().map(|i| i.id.clone()).collect());
+            app.state::<AppState>().procs.reattach_orphans(&known);
+            app.state::<AppState>().sync.resume_sessions();
+            app.state::<AppState>().sync.spawn_loop();
+            if std::env::args().any(|a| a == "--minimized") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+
+            let show = MenuItem::with_id(app, "show", "Mostrar", true, None::<&str>)?;
+            let stop_quit = MenuItem::with_id(app, "stop_quit", "Detener todos y salir", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &stop_quit, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .tooltip("ServerHub")
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "show" => show_main(app),
+                    "stop_quit" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let procs = app.state::<AppState>().procs.clone();
+                            procs.stop_all_and_wait().await;
+                            let sync = app.state::<AppState>().sync.clone();
+                            sync.finalize_pending().await;
+                            sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
+                            app.exit(0);
+                        });
+                    }
+                    "quit" => {
+                        let running = app.state::<AppState>().procs.any_running();
+                        if running {
+                            // Hay servidores en marcha: se pregunta en la interfaz.
+                            show_main(app);
+                            let _ = tauri::Emitter::emit(app, "quit-requested", ());
+                        } else {
+                            app.exit(0);
+                        }
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = ev
+                    {
+                        show_main(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<AppState>().procs.any_running() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_providers,
+            commands::list_instances,
+            commands::get_instance,
+            commands::create_instance,
+            commands::clone_instance,
+            commands::rename_instance,
+            commands::delete_instance,
+            commands::update_instance_settings,
+            commands::get_settings,
+            commands::set_settings,
+            commands::list_config_files,
+            commands::read_config_file,
+            commands::write_config_file,
+            commands::change_branch,
+            commands::update_installation,
+            commands::check_updates,
+            commands::ensure_steamcmd,
+            commands::start_instance,
+            commands::stop_instance,
+            commands::kill_instance,
+            commands::send_command,
+            commands::get_logs,
+            commands::any_running,
+            commands::redetect_servers,
+            commands::repair_installation,
+            commands::open_log,
+            commands::quit_app,
+            commands::stop_all_servers,
+            commands::open_folder,
+            commands::parse_args,
+            commands::get_autostart,
+            commands::set_autostart,
+            sharing::sharing_status,
+            sharing::sharing_refresh,
+            sharing::set_device_name,
+            sharing::share_instance,
+            sharing::create_invite,
+            sharing::join_group,
+            sharing::leave_group,
+            sharing::accept_peer,
+            sharing::reject_peer,
+            sharing::get_public_ip,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error al construir ServerHub")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Syncthing se cierra con la aplicación (no mientras esté en la bandeja).
+                let sync = app.state::<AppState>().sync.clone();
+                tauri::async_runtime::block_on(async move {
+                    sync.finalize_pending().await;
+                    sync.shutdown().await;
+                });
+            }
+        });
+}

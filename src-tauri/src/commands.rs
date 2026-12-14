@@ -1,0 +1,696 @@
+use crate::import;
+use crate::models::{Config, Installation, ServerInstance};
+use crate::process::{ProcessManager, ServerStatus, StartPlan};
+use crate::providers::{self, BranchInfo, ConfigFile, GameProvider, Registry, SettingDef};
+use crate::steam::{self, UpdateStatus};
+use crate::store::Store;
+use crate::util::{self, serverhub_root, slugify};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, State};
+
+pub struct AppState {
+    pub store: Store,
+    pub procs: ProcessManager,
+    pub registry: Registry,
+    pub sync: crate::sharing::SyncManager,
+}
+
+type Res<T> = Result<T, String>;
+
+// ---------- tipos para el frontend ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderInfo {
+    pub id: String,
+    pub display_name: String,
+    pub steam_app_id: Option<u32>,
+    pub branches: Vec<BranchInfo>,
+    pub settings: Vec<SettingDef>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceInfo {
+    #[serde(flatten)]
+    pub instance: ServerInstance,
+    pub status: ServerStatus,
+    pub ports: Vec<u16>,
+    pub branch: String,
+    pub buildid: Option<String>,
+    pub install_path: PathBuf,
+    /// El directorio de instalación tiene el servidor descargado.
+    pub installed: bool,
+    pub install_managed: bool,
+    /// Motivo del último fallo (caída o actualización) si el estado es crashed/updateFailed.
+    pub failure: Option<crate::process::Failure>,
+    /// Servidor recuperado tras reiniciar ServerHub: sin consola interactiva.
+    pub reattached: bool,
+    /// Argumentos extra con comillas estilo shell, para mostrar en el campo de texto.
+    pub extra_args_text: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePatch {
+    pub admin_password: Option<String>,
+    pub auto_update_on_start: Option<bool>,
+    pub extra_args: Option<Vec<String>>,
+}
+
+// ---------- helpers ----------
+
+fn provider<'a>(s: &'a AppState, id: &str) -> Res<&'a dyn GameProvider> {
+    s.registry.get(id)
+}
+
+fn info(s: &AppState, cfg: &Config, inst: &ServerInstance) -> Res<InstanceInfo> {
+    let p = provider(s, &inst.provider)?;
+    let ins = cfg.installation(&inst.installation_id)?;
+    let manifest = steam::read_manifest(&ins.path, ins.app_id);
+    let installed = manifest.is_some();
+    Ok(InstanceInfo {
+        instance: inst.clone(),
+        status: s.procs.status(&inst.id),
+        ports: p.ports(inst),
+        branch: ins.branch.clone(),
+        buildid: manifest.and_then(|m| m.buildid).or_else(|| ins.buildid.clone()),
+        install_path: ins.path.clone(),
+        installed,
+        install_managed: ins.managed,
+        failure: s.procs.failure(&inst.id),
+        reattached: s.procs.is_reattached(&inst.id),
+        extra_args_text: join_args(&inst.extra_args),
+    })
+}
+
+fn used_ports(s: &AppState, cfg: &Config) -> HashSet<u16> {
+    let mut set = HashSet::new();
+    for i in &cfg.instances {
+        if let Ok(p) = s.registry.get(&i.provider) {
+            set.extend(p.ports(i));
+        }
+    }
+    set
+}
+
+pub fn ensure_installation(
+    cfg: &mut Config,
+    p: &dyn GameProvider,
+    branch: &str,
+) -> Res<String> {
+    let branch = if branch.trim().is_empty() { "public" } else { branch.trim() };
+    let app_id = p.steam_app_id().ok_or("Este juego no usa Steam")?;
+    if let Some(i) = cfg
+        .installations
+        .iter()
+        .find(|i| i.provider == p.id() && i.branch == branch)
+    {
+        return Ok(i.id.clone());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    cfg.installations.push(Installation {
+        id: id.clone(),
+        provider: p.id().into(),
+        app_id,
+        branch: branch.into(),
+        path: serverhub_root()
+            .join("installs")
+            .join(format!("{}-{}", p.id(), slugify(branch))),
+        buildid: None,
+        managed: true,
+    });
+    Ok(id)
+}
+
+fn is_inside(child: &Path, parent: &Path) -> bool {
+    child.starts_with(parent) && child != parent
+}
+
+fn ensure_stopped(s: &AppState, id: &str) -> Res<()> {
+    if s.procs.status(id).is_active() {
+        Err("Detén el servidor antes de hacer esto".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn config_file(p: &dyn GameProvider, inst: &ServerInstance, file_id: &str) -> Res<ConfigFile> {
+    p.config_files(inst)
+        .into_iter()
+        .find(|f| f.id == file_id)
+        .ok_or_else(|| format!("Fichero desconocido: {file_id}"))
+}
+
+fn other_running_on_install(s: &AppState, cfg: &Config, inst: &ServerInstance) -> bool {
+    cfg.instances.iter().any(|o| {
+        o.id != inst.id
+            && o.installation_id == inst.installation_id
+            && s.procs.status(&o.id).is_active()
+    })
+}
+
+/// Divide un texto en argumentos con comillas estilo shell (simples y dobles).
+pub fn split_args(text: &str) -> Res<Vec<String>> {
+    shlex::split(text).ok_or_else(|| "Comillas sin cerrar en los argumentos".to_string())
+}
+
+/// Une argumentos citando los que lo necesiten (inverso de `split_args`).
+pub fn join_args(args: &[String]) -> String {
+    shlex::try_join(args.iter().map(String::as_str)).unwrap_or_else(|_| args.join(" "))
+}
+
+#[tauri::command]
+pub fn parse_args(text: String) -> Res<Vec<String>> {
+    split_args(&text)
+}
+
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> Res<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Res<()> {
+    use tauri_plugin_autostart::ManagerExt;
+    let m = app.autolaunch();
+    if enabled { m.enable() } else { m.disable() }.map_err(|e| e.to_string())
+}
+
+// ---------- comandos ----------
+
+#[tauri::command]
+pub fn list_providers(s: State<'_, AppState>) -> Vec<ProviderInfo> {
+    s.registry
+        .all()
+        .map(|p| ProviderInfo {
+            id: p.id().into(),
+            display_name: p.display_name().into(),
+            steam_app_id: p.steam_app_id(),
+            branches: p.known_branches(),
+            settings: p.common_settings(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn list_instances(s: State<'_, AppState>) -> Res<Vec<InstanceInfo>> {
+    s.store
+        .read(|cfg| cfg.instances.iter().map(|i| info(&s, cfg, i)).collect())
+}
+
+#[tauri::command]
+pub fn get_instance(s: State<'_, AppState>, id: String) -> Res<InstanceInfo> {
+    s.store.read(|cfg| info(&s, cfg, cfg.instance(&id)?))
+}
+
+fn do_clone(s: &AppState, src_id: &str, new_name: &str) -> Res<String> {
+    do_clone_to(s, src_id, new_name, None)
+}
+
+/// Clona una instancia; `data_dir` fija el destino (por defecto `instances/<id>/Zomboid`).
+pub fn do_clone_to(s: &AppState, src_id: &str, new_name: &str, data_dir: Option<PathBuf>) -> Res<String> {
+    s.store.write(|cfg| {
+        let src = cfg.instance(src_id)?.clone();
+        let p = provider(s, &src.provider)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let server_name = slugify(new_name);
+        let dst = ServerInstance {
+            id: id.clone(),
+            name: new_name.trim().to_string(),
+            server_name: server_name.clone(),
+            data_dir: data_dir
+                .clone()
+                .unwrap_or_else(|| serverhub_root().join("instances").join(&id).join("Zomboid")),
+            created_at: chrono::Utc::now(),
+            shared: None,
+            ..src.clone()
+        };
+        p.clone_data(&src, &dst, &server_name)?;
+        let ports = p.allocate_ports(&used_ports(s, cfg));
+        p.apply_ports(&dst, &ports)?;
+        cfg.instances.push(dst);
+        Ok(id)
+    })
+}
+
+#[tauri::command]
+pub fn create_instance(
+    s: State<'_, AppState>,
+    provider: String,
+    name: String,
+    branch: String,
+    copy_from: Option<String>,
+) -> Res<InstanceInfo> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Escribe un nombre".into());
+    }
+    let id = if let Some(src) = copy_from {
+        let id = do_clone(&s, &src, &name)?;
+        let want = if branch.trim().is_empty() { None } else { Some(branch.trim().to_string()) };
+        if let Some(b) = want {
+            let cur = s.store.read(|c| {
+                c.instance(&id)
+                    .and_then(|i| c.installation(&i.installation_id).map(|x| x.branch.clone()))
+            })?;
+            if cur != b {
+                move_to_branch(&s, &id, &b)?;
+            }
+        }
+        id
+    } else {
+        s.store.write(|cfg| {
+            let p = s.registry.get(&provider)?;
+            let ins_id = ensure_installation(cfg, p, &branch)?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let inst = ServerInstance {
+                id: id.clone(),
+                name: name.clone(),
+                provider: provider.clone(),
+                installation_id: ins_id,
+                server_name: slugify(&name),
+                data_dir: serverhub_root().join("instances").join(&id).join("Zomboid"),
+                admin_password: util::random_password(),
+                auto_update_on_start: true,
+                extra_args: vec![],
+                created_at: chrono::Utc::now(),
+                shared: None,
+            };
+            let ports = p.allocate_ports(&used_ports(&s, cfg));
+            p.create_data(&inst, &ports)?;
+            cfg.instances.push(inst);
+            Ok(id)
+        })?
+    };
+    get_instance(s, id)
+}
+
+#[tauri::command]
+pub fn clone_instance(s: State<'_, AppState>, id: String, new_name: String) -> Res<InstanceInfo> {
+    let new_name = new_name.trim().to_string();
+    if new_name.is_empty() {
+        return Err("Escribe un nombre".into());
+    }
+    let nid = do_clone(&s, &id, &new_name)?;
+    get_instance(s, nid)
+}
+
+#[tauri::command]
+pub fn rename_instance(s: State<'_, AppState>, id: String, name: String) -> Res<()> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Escribe un nombre".into());
+    }
+    s.store.write(|cfg| {
+        cfg.instances
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or("Servidor no encontrado")?
+            .name = name;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: bool) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    // Si se comparte, se quita primero de Syncthing: si no, borrar ficheros se propagaría a los amigos.
+    let shared = s.store.read(|c| c.instance(&id).map(|i| i.shared.clone()))?;
+    if let Some(sh) = &shared {
+        s.sync.remove_folder_everywhere(&sh.folder_id).await?;
+    }
+    s.store.write(|cfg| {
+        let inst = cfg.instance(&id)?.clone();
+        let root = serverhub_root();
+        cfg.instances.retain(|i| i.id != id);
+        if delete_files {
+            // Solo se borran datos creados por ServerHub; nunca ~/Zomboid ni instalaciones externas.
+            let inst_root = root.join("instances").join(&inst.id);
+            if is_inside(&inst.data_dir, &root.join("instances")) && inst_root.is_dir() {
+                std::fs::remove_dir_all(&inst_root).map_err(|e| e.to_string())?;
+            }
+            if let Some(sh) = &inst.shared {
+                let shared_root = root.join("shared").join(&sh.folder_id);
+                if is_inside(&inst.data_dir, &root.join("shared")) && shared_root.is_dir() {
+                    std::fs::remove_dir_all(&shared_root).map_err(|e| e.to_string())?;
+                }
+            }
+            let still_used = cfg.instances.iter().any(|i| i.installation_id == inst.installation_id);
+            if !still_used {
+                if let Some(ins) = cfg.installations.iter().find(|i| i.id == inst.installation_id) {
+                    if ins.managed && is_inside(&ins.path, &root.join("installs")) {
+                        let _ = std::fs::remove_dir_all(&ins.path);
+                        let iid = ins.id.clone();
+                        cfg.installations.retain(|i| i.id != iid);
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+    if shared.is_some() {
+        s.sync.after_instance_removed().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_instance_settings(s: State<'_, AppState>, id: String, patch: InstancePatch) -> Res<()> {
+    s.store.write(|cfg| {
+        let i = cfg
+            .instances
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or("Servidor no encontrado")?;
+        if let Some(v) = patch.admin_password {
+            i.admin_password = v;
+        }
+        if let Some(v) = patch.auto_update_on_start {
+            i.auto_update_on_start = v;
+        }
+        if let Some(v) = patch.extra_args {
+            i.extra_args = v;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn get_settings(s: State<'_, AppState>, id: String) -> Res<HashMap<String, String>> {
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    Ok(providers::read_settings(provider(&s, &inst.provider)?, &inst))
+}
+
+#[tauri::command]
+pub fn set_settings(s: State<'_, AppState>, id: String, values: HashMap<String, String>) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    providers::write_settings(provider(&s, &inst.provider)?, &inst, &values)
+}
+
+#[tauri::command]
+pub fn list_config_files(s: State<'_, AppState>, id: String) -> Res<Vec<ConfigFile>> {
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    Ok(provider(&s, &inst.provider)?.config_files(&inst))
+}
+
+#[tauri::command]
+pub fn read_config_file(s: State<'_, AppState>, id: String, file_id: String) -> Res<String> {
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    let f = config_file(provider(&s, &inst.provider)?, &inst, &file_id)?;
+    match std::fs::read_to_string(&f.path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn write_config_file(
+    s: State<'_, AppState>,
+    id: String,
+    file_id: String,
+    content: String,
+) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let inst = s.store.read(|c| c.instance(&id).cloned())?;
+    let f = config_file(provider(&s, &inst.provider)?, &inst, &file_id)?;
+    if f.path.is_file() {
+        let mut bak = f.path.clone().into_os_string();
+        bak.push(".bak");
+        std::fs::copy(&f.path, PathBuf::from(bak)).map_err(|e| format!("No se pudo crear la copia .bak: {e}"))?;
+    } else if let Some(parent) = f.path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&f.path, content).map_err(|e| e.to_string())
+}
+
+fn move_to_branch(s: &AppState, id: &str, branch: &str) -> Res<()> {
+    ensure_stopped(s, id)?;
+    s.store.write(|cfg| {
+        let prov = cfg.instance(id)?.provider.clone();
+        let p = s.registry.get(&prov)?;
+        let ins = ensure_installation(cfg, p, branch)?;
+        cfg.instances
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or("Servidor no encontrado")?
+            .installation_id = ins;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn change_branch(s: State<'_, AppState>, id: String, branch: String) -> Res<InstanceInfo> {
+    move_to_branch(&s, &id, &branch)?;
+    get_instance(s, id)
+}
+
+#[tauri::command]
+pub async fn update_installation(s: State<'_, AppState>, id: String, validate: Option<bool>) -> Res<()> {
+    do_update_installation(&s, id, validate.unwrap_or(false)).await
+}
+
+/// Reparar la instalación = actualizar con `validate`.
+#[tauri::command]
+pub async fn repair_installation(s: State<'_, AppState>, id: String) -> Res<()> {
+    do_update_installation(&s, id, true).await
+}
+
+async fn do_update_installation(s: &AppState, id: String, validate: bool) -> Res<()> {
+    let (inst, ins) = s.store.read(|c| {
+        let i = c.instance(&id)?.clone();
+        let n = c.installation(&i.installation_id)?.clone();
+        Ok::<_, String>((i, n))
+    })?;
+    if s.store.read(|c| other_running_on_install(s, c, &inst)) {
+        return Err("Otro servidor que usa esta instalación está en marcha".into());
+    }
+    let procs = s.procs.clone();
+    procs.update(&id, &ins, validate).await?;
+    if let Some(m) = steam::read_manifest(&ins.path, ins.app_id) {
+        let _ = s.store.write(|c| {
+            if let Some(x) = c.installations.iter_mut().find(|x| x.id == ins.id) {
+                x.buildid = m.buildid;
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_updates(s: State<'_, AppState>, id: String) -> Res<UpdateStatus> {
+    let ins = s.store.read(|c| {
+        let i = c.instance(&id)?;
+        c.installation(&i.installation_id).cloned()
+    })?;
+    let Some(cmd) = steam::find_steamcmd() else {
+        return Ok(UpdateStatus::Unknown { reason: "steamcmd no está instalado todavía".into() });
+    };
+    Ok(steam::check_update_available(&cmd, &ins).await)
+}
+
+#[tauri::command]
+pub async fn ensure_steamcmd() -> Res<String> {
+    steam::ensure_steamcmd().await.map(|p| p.display().to_string())
+}
+
+fn build_plan(s: &AppState, id: &str) -> Res<StartPlan> {
+    s.store.read(|cfg| {
+        let inst = cfg.instance(id)?;
+        let ins = cfg.installation(&inst.installation_id)?;
+        let p = provider(s, &inst.provider)?;
+        let manifest = steam::read_manifest(&ins.path, ins.app_id);
+        let installed = manifest.is_some();
+        let busy = other_running_on_install(s, cfg, inst);
+        let update = if (inst.auto_update_on_start || !installed) && !busy {
+            Some(ins.clone())
+        } else {
+            None
+        };
+        if !installed && busy {
+            return Err("La instalación aún no está lista".to_string());
+        }
+        // Sin auto-actualización no hay nadie que complete una instalación a medias.
+        if update.is_none() && manifest.as_ref().and_then(|m| m.is_complete()) == Some(false) {
+            return Err(format!(
+                "La instalación está incompleta (StateFlags {}). Usa «Reparar instalación» en la pestaña Versión.",
+                manifest.and_then(|m| m.state_flags).unwrap_or(0)
+            ));
+        }
+        Ok::<_, String>(StartPlan {
+            id: id.to_string(),
+            spec: p.build_launch(inst, ins),
+            ready_pattern: p.ready_line_pattern().map(str::to_string),
+            stop_commands: p.graceful_stop_commands(),
+            fatal_patterns: p.fatal_line_patterns().into_iter().map(str::to_string).collect(),
+            update,
+            server_name: inst.server_name.clone(),
+            tail_file: p.console_log_path(inst),
+        })
+    })
+}
+
+/// Resultado de pulsar "Iniciar".
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StartOutcome {
+    Started,
+    /// Servidor compartido: sincronizando todavía.
+    Wait { message: String },
+    /// Servidor compartido: el usuario debe confirmar los avisos y volver a pulsar.
+    Confirm { messages: Vec<String> },
+}
+
+#[tauri::command]
+pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Option<bool>) -> Res<StartOutcome> {
+    use crate::sharing::eval::StartEval;
+    let shared = s.store.read(|c| c.instance(&id).map(|i| i.shared.is_some()))?;
+    if shared {
+        match s.sync.preflight(&id).await? {
+            StartEval::Blocked { message } => return Err(message),
+            StartEval::Wait { message } => return Ok(StartOutcome::Wait { message }),
+            StartEval::Confirm { messages } if confirmed != Some(true) => {
+                return Ok(StartOutcome::Confirm { messages })
+            }
+            _ => {}
+        }
+    }
+    let plan = build_plan(&s, &id)?;
+    if shared {
+        s.sync.acquire_lock(&id)?;
+    }
+    if let Err(e) = s.procs.start(plan) {
+        if shared {
+            s.sync.release_lock_quiet(&id);
+        }
+        return Err(e);
+    }
+    if shared {
+        s.sync.begin_hosting(id, false);
+    }
+    Ok(StartOutcome::Started)
+}
+
+#[tauri::command]
+pub fn stop_instance(s: State<'_, AppState>, id: String) -> Res<()> {
+    s.procs.stop(&id)
+}
+
+#[tauri::command]
+pub fn kill_instance(s: State<'_, AppState>, id: String) -> Res<()> {
+    s.procs.kill(&id)
+}
+
+#[tauri::command]
+pub async fn send_command(s: State<'_, AppState>, id: String, text: String) -> Res<()> {
+    let procs = s.procs.clone();
+    procs.send_command(&id, &text).await
+}
+
+#[tauri::command]
+pub fn get_logs(s: State<'_, AppState>, id: String) -> Vec<String> {
+    s.procs.logs(&id)
+}
+
+#[tauri::command]
+pub fn any_running(s: State<'_, AppState>) -> bool {
+    s.procs.any_running()
+}
+
+/// Vuelve a buscar el servidor existente (solo Linux). Devuelve true si se importó algo.
+#[tauri::command]
+pub fn redetect_servers(s: State<'_, AppState>) -> Res<bool> {
+    s.store.write(|cfg| {
+        cfg.import_attempted = true;
+        import::import_server1(&util::home_dir(), cfg)
+    })
+}
+
+#[tauri::command]
+pub async fn quit_app(app: AppHandle, s: State<'_, AppState>, stop_first: bool) -> Res<()> {
+    if stop_first {
+        let procs = s.procs.clone();
+        procs.stop_all_and_wait().await;
+        s.sync.finalize_pending().await;
+        s.sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
+    }
+    app.exit(0);
+    Ok(())
+}
+
+/// Detiene todos los servidores (con traspaso compartido incluido) sin cerrar la app; se usa antes de actualizar.
+#[tauri::command]
+pub async fn stop_all_servers(s: State<'_, AppState>) -> Res<()> {
+    let procs = s.procs.clone();
+    procs.stop_all_and_wait().await;
+    s.sync.finalize_pending().await;
+    s.sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
+    Ok(())
+}
+
+/// Abre el fichero de log persistente de la instancia con el programa por defecto.
+#[tauri::command]
+pub fn open_log(id: String) -> Res<()> {
+    let path = crate::logfile::log_path(&id);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    if !path.exists() {
+        std::fs::write(&path, "").map_err(|e| e.to_string())?;
+    }
+    open_folder(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn open_folder(path: String) -> Res<()> {
+    #[cfg(windows)]
+    let prog = "explorer";
+    #[cfg(not(windows))]
+    let prog = "xdg-open";
+    std::process::Command::new(prog)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir la carpeta: {e}"))
+}
+
+pub fn first_run_import(store: &Store) {
+    let _ = store.write(|cfg| {
+        if !cfg.import_attempted && cfg.instances.is_empty() {
+            cfg.import_attempted = true;
+            import::import_server1(&util::home_dir(), cfg)?;
+        }
+        Ok(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_args_handles_quotes() {
+        assert_eq!(split_args("-Xmx8g -debug").unwrap(), vec!["-Xmx8g", "-debug"]);
+        assert_eq!(
+            split_args(r#"-Dname="Mi Servidor" 'a b' c\ d"#).unwrap(),
+            vec!["-Dname=Mi Servidor", "a b", "c d"]
+        );
+        assert_eq!(split_args("").unwrap(), Vec::<String>::new());
+        assert!(split_args("\"unterminated").is_err());
+    }
+
+    #[test]
+    fn join_args_quotes_and_roundtrips() {
+        let args: Vec<String> = ["-Xmx8g", "a b", "it's", ""].iter().map(|s| s.to_string()).collect();
+        let text = join_args(&args);
+        assert!(text.contains("\"a b\"") || text.contains("'a b'"));
+        assert_eq!(split_args(&text).unwrap(), args);
+        assert_eq!(join_args(&[]), "");
+    }
+}

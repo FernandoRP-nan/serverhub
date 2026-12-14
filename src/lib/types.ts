@@ -1,0 +1,130 @@
+export type ServerStatus = "stopped" | "updating" | "starting" | "running" | "stopping" | "crashed" | "updateFailed";
+
+export interface BranchInfo { key: string; label: string }
+
+export type SettingKind =
+  | { type: "text" }
+  | { type: "number" }
+  | { type: "bool" }
+  | { type: "password" }
+  | { type: "select"; options: { value: string; label: string }[] };
+
+export interface SettingDef {
+  key: string;
+  label: string;
+  kind: SettingKind;
+  fileId: string;
+  help: string;
+}
+
+export interface ProviderInfo {
+  id: string;
+  displayName: string;
+  steamAppId: number | null;
+  branches: BranchInfo[];
+  settings: SettingDef[];
+}
+
+export interface ServerInstance {
+  id: string;
+  name: string;
+  provider: string;
+  installationId: string;
+  serverName: string;
+  dataDir: string;
+  adminPassword: string;
+  autoUpdateOnStart: boolean;
+  extraArgs: string[];
+  createdAt: string;
+  shared?: SharedInfo | null;
+}
+
+export interface Peer { deviceId: string; name: string }
+export interface SharedInfo { groupId: string; folderId: string; role: "owner" | "member"; peers: Peer[] }
+
+export interface InstanceInfo extends ServerInstance {
+  status: ServerStatus;
+  ports: number[];
+  branch: string;
+  buildid: string | null;
+  installPath: string;
+  installed: boolean;
+  installManaged: boolean;
+  failure: Failure | null;
+  reattached: boolean;
+  extraArgsText: string;
+}
+
+export interface Failure { message: string; lines: string[] }
+
+export interface InstancePatch {
+  adminPassword?: string;
+  autoUpdateOnStart?: boolean;
+  extraArgs?: string[];
+}
+
+export interface ConfigFile {
+  id: string;
+  label: string;
+  path: string;
+  kind: "ini" | "lua" | "text";
+}
+
+export type UpdateStatus =
+  | { state: "upToDate"; buildid: string }
+  | { state: "updateAvailable"; current: string | null; latest: string }
+  | { state: "unknown"; reason: string };
+
+export interface ServerLogEvent { id: string; line: string }
+export interface ServerStatusEvent { id: string; status: ServerStatus }
+export interface ServerErrorEvent { id: string; message: string }
+export interface UpdateProgressEvent { id: string; percent: number | null; line: string }
+
+export const STATUS_LABEL: Record<ServerStatus, string> = {
+  stopped: "Detenido",
+  updating: "Actualizando",
+  starting: "Iniciando",
+  running: "En marcha",
+  stopping: "Deteniendo",
+  crashed: "Caído",
+  updateFailed: "Error de actualización",
+};
+
+// ---------- modo amigos ----------
+export type StartEval =
+  | { kind: "go" }
+  | { kind: "wait"; message: string }
+  | { kind: "blocked"; message: string }
+  | { kind: "confirm"; messages: string[] };
+
+export type StartOutcome =
+  | { kind: "started" }
+  | { kind: "wait"; message: string }
+  | { kind: "confirm"; messages: string[] };
+
+export interface PeerStatus { deviceId: string; name: string; connected: boolean; completion: number }
+export interface HostView { deviceId: string; name: string; startedAt: string; heartbeatAt: string; isMe: boolean; stale: boolean }
+export interface HandoffView { phase: "syncing" | "done" | "nobody"; percent: number; message: string }
+export interface SharedStatus {
+  instanceId: string;
+  folderId: string;
+  state: string;
+  syncPercent: number;
+  needItems: number;
+  peers: PeerStatus[];
+  host: HostView | null;
+  conflicts: string[];
+  handoff: HandoffView | null;
+  start: StartEval;
+  error: string | null;
+}
+export interface PendingDevice { deviceId: string; name: string; address: string; time: string }
+export interface SharingSnapshot {
+  deviceName: string;
+  myDeviceId: string | null;
+  running: boolean;
+  error: string | null;
+  pending: PendingDevice[];
+  statuses: SharedStatus[];
+}
+export interface HandoffDoneEvent { id: string; name: string }

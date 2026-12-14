@@ -1,0 +1,72 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  ConfigFile, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
+  ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
+} from "./types";
+
+export const api = {
+  listProviders: () => invoke<ProviderInfo[]>("list_providers"),
+  listInstances: () => invoke<InstanceInfo[]>("list_instances"),
+  getInstance: (id: string) => invoke<InstanceInfo>("get_instance", { id }),
+  createInstance: (provider: string, name: string, branch: string, copyFrom?: string) =>
+    invoke<InstanceInfo>("create_instance", { provider, name, branch, copyFrom: copyFrom ?? null }),
+  cloneInstance: (id: string, newName: string) => invoke<InstanceInfo>("clone_instance", { id, newName }),
+  renameInstance: (id: string, name: string) => invoke<void>("rename_instance", { id, name }),
+  deleteInstance: (id: string, deleteFiles: boolean) => invoke<void>("delete_instance", { id, deleteFiles }),
+  updateInstanceSettings: (id: string, patch: InstancePatch) =>
+    invoke<void>("update_instance_settings", { id, patch }),
+  getSettings: (id: string) => invoke<Record<string, string>>("get_settings", { id }),
+  setSettings: (id: string, values: Record<string, string>) => invoke<void>("set_settings", { id, values }),
+  listConfigFiles: (id: string) => invoke<ConfigFile[]>("list_config_files", { id }),
+  readConfigFile: (id: string, fileId: string) => invoke<string>("read_config_file", { id, fileId }),
+  writeConfigFile: (id: string, fileId: string, content: string) =>
+    invoke<void>("write_config_file", { id, fileId, content }),
+  changeBranch: (id: string, branch: string) => invoke<InstanceInfo>("change_branch", { id, branch }),
+  updateInstallation: (id: string, validate = false) => invoke<void>("update_installation", { id, validate }),
+  repairInstallation: (id: string) => invoke<void>("repair_installation", { id }),
+  openLog: (id: string) => invoke<void>("open_log", { id }),
+  checkUpdates: (id: string) => invoke<UpdateStatus>("check_updates", { id }),
+  ensureSteamcmd: () => invoke<string>("ensure_steamcmd"),
+  start: (id: string, confirmed = false) => invoke<StartOutcome>("start_instance", { id, confirmed }),
+  stop: (id: string) => invoke<void>("stop_instance", { id }),
+  kill: (id: string) => invoke<void>("kill_instance", { id }),
+  sendCommand: (id: string, text: string) => invoke<void>("send_command", { id, text }),
+  getLogs: (id: string) => invoke<string[]>("get_logs", { id }),
+  anyRunning: () => invoke<boolean>("any_running"),
+  redetectServers: () => invoke<boolean>("redetect_servers"),
+  stopAllServers: () => invoke<void>("stop_all_servers"),
+  quitApp: (stopFirst: boolean) => invoke<void>("quit_app", { stopFirst }),
+  parseArgs: (text: string) => invoke<string[]>("parse_args", { text }),
+  getAutostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  // modo amigos
+  sharingStatus: () => invoke<SharingSnapshot>("sharing_status"),
+  sharingRefresh: () => invoke<SharingSnapshot>("sharing_refresh"),
+  setDeviceName: (name: string) => invoke<void>("set_device_name", { name }),
+  shareInstance: (id: string) => invoke<InstanceInfo>("share_instance", { id }),
+  createInvite: (id: string) => invoke<string>("create_invite", { id }),
+  joinGroup: (code: string) => invoke<InstanceInfo>("join_group", { code }),
+  leaveGroup: (id: string) => invoke<void>("leave_group", { id }),
+  acceptPeer: (instanceId: string, deviceId: string) => invoke<void>("accept_peer", { instanceId, deviceId }),
+  rejectPeer: (deviceId: string) => invoke<void>("reject_peer", { deviceId }),
+  getPublicIp: () => invoke<string>("get_public_ip"),
+};
+
+export const events = {
+  onLog: (cb: (e: ServerLogEvent) => void): Promise<UnlistenFn> =>
+    listen<ServerLogEvent>("server-log", (e) => cb(e.payload)),
+  onStatus: (cb: (e: ServerStatusEvent) => void): Promise<UnlistenFn> =>
+    listen<ServerStatusEvent>("server-status", (e) => cb(e.payload)),
+  onError: (cb: (e: ServerErrorEvent) => void): Promise<UnlistenFn> =>
+    listen<ServerErrorEvent>("server-error", (e) => cb(e.payload)),
+  onUpdateProgress: (cb: (e: UpdateProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<UpdateProgressEvent>("update-progress", (e) => cb(e.payload)),
+  onSharing: (cb: (e: SharingSnapshot) => void): Promise<UnlistenFn> =>
+    listen<SharingSnapshot>("sharing-update", (e) => cb(e.payload)),
+  onHandoffDone: (cb: (e: HandoffDoneEvent) => void): Promise<UnlistenFn> =>
+    listen<HandoffDoneEvent>("handoff-done", (e) => cb(e.payload)),
+  /** Pulsaron "Salir" en la bandeja con servidores en marcha: preguntar al usuario. */
+  onQuitRequested: (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb()),
+};
