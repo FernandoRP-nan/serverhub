@@ -81,6 +81,12 @@ const HEAP_PATTERNS: [&str; 3] = [
     "Error occurred during initialization of VM",
 ];
 
+const CLASS_PATTERNS: [&str; 3] = [
+    "ClassNotFoundException: zombie.network.GameServer",
+    "no se ha encontrado o cargado la clase principal",
+    "Could not find or load main class",
+];
+
 /// Frases de "pulsa una tecla" del .bat oficial (PAUSE): hay que escribir un Enter para que termine.
 pub fn is_pause_prompt(text: &str) -> bool {
     text.contains("Presione una tecla") || text.contains("Press any key to continue")
@@ -90,6 +96,8 @@ pub fn is_pause_prompt(text: &str) -> bool {
 pub fn fatal_reason(line: &str, total_gb: u32) -> String {
     if HEAP_PATTERNS.iter().any(|p| line.contains(p)) {
         format!("No hay suficiente RAM: baja la memoria del servidor en Ajustes (tienes {total_gb} GB).")
+    } else if CLASS_PATTERNS.iter().any(|p| line.contains(p)) {
+        "No se pudo iniciar Java con la instalación actual. Prueba 'Reparar instalación' o activa 'Usar el script oficial' en Esta PC.".to_string()
     } else {
         format!("El servidor cayó por un error fatal: {}", line.trim())
     }

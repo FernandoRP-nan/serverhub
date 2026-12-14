@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.3.1
+- Corrige el arranque en Windows: el servidor no encontraba la clase principal (ClassNotFoundException) porque no se expandía %PZ_CLASSPATH% del script oficial; ahora se valida el classpath y se muestra el comando en la consola.
+
 ## 0.3.0
 - Editor visual de configuración con pestañas Servidor y Mundo (reemplaza la pestaña Ajustes).
 - Lista de miembros con presencia en la nube del grupo.

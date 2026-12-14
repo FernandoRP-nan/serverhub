@@ -75,16 +75,23 @@ impl GameProvider for Zomboid {
         let gb = crate::memory::effective_gb(inst.memory_gb, total);
         let java = install.path.join("jre64").join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
         if !inst.use_official_script && java.is_file() {
-            let spec = if cfg!(windows) {
-                fs::read_to_string(install.path.join("StartServer64.bat")).ok().and_then(|b| parse_bat(&b))
+            let windows = cfg!(windows);
+            let mut warns: Vec<String> = Vec::new();
+            let parsed = if windows {
+                fs::read_to_string(install.path.join("StartServer64.bat")).ok().and_then(|b| parse_bat_in(&b, &install.path, &mut warns))
             } else {
                 fs::read_to_string(install.path.join("ProjectZomboid64.json")).ok().and_then(|j| parse_json(&j))
+            };
+            if parsed.is_none() {
+                warns.push("no se pudo leer la línea de Java del script oficial; se usan los argumentos por defecto".into());
             }
-            .unwrap_or_else(|| default_java_spec(cfg!(windows)));
+            let spec = finalize_spec(parsed.unwrap_or_else(|| default_java_spec(windows)), &install.path, windows, &mut warns);
             let ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
             let pre = std::env::var("LD_PRELOAD").unwrap_or_default();
             let mut l = build_direct(inst, &install.path, cfg!(windows), &spec, gb, &ld, &pre, self.default_data_dir() != inst.data_dir);
+            l.notes.extend(warns.iter().map(|w| format!("[ServerHub] Aviso: {w}.")));
             l.notes.push(format!("[ServerHub] Memoria: {gb} GB de {} GB", crate::memory::total_gb(total)));
+            l.notes.push(format!("[ServerHub] Comando: {}", format_command(&l)));
             if crate::memory::over_limit(gb, total) {
                 l.notes.push("[ServerHub] Aviso: es más del 75 % de la RAM del equipo; puede fallar al arrancar.".into());
             }
@@ -239,6 +246,9 @@ impl GameProvider for Zomboid {
             "Could not create the Java Virtual Machine",
             "Failed to allocate initial Java heap",
             "Error occurred during initialization of VM",
+            "ClassNotFoundException: zombie.network.GameServer",
+            "no se ha encontrado o cargado la clase principal",
+            "Could not find or load main class",
             "Presione una tecla para continuar",
             "Press any key to continue",
         ]
@@ -347,7 +357,7 @@ pub fn default_java_spec(windows: bool) -> JavaSpec {
         .iter()
         .map(|s| s.to_string())
         .collect(),
-        classpath: if windows { "java/;java/projectzomboid.jar" } else { "java/:java/projectzomboid.jar" }.into(),
+        classpath: if windows { "java/;java/projectzomboid.jar" } else { "java/.:java/projectzomboid.jar" }.into(),
         main_class: MAIN_CLASS.into(),
     }
 }
@@ -379,22 +389,107 @@ fn split_bat_tokens(line: &str) -> Vec<String> {
     out
 }
 
+/// Valor de `SET NAME=value` (admite `set "NAME=value"`); `None` si la línea no es un SET de texto.
+fn parse_set_line(line: &str) -> Option<(String, String)> {
+    let l = line.trim().trim_start_matches('@').trim();
+    if l.len() < 4 || !l[..4].eq_ignore_ascii_case("set ") {
+        return None;
+    }
+    let rest = l[4..].trim();
+    if rest.starts_with('/') {
+        return None;
+    }
+    let rest = match rest.strip_prefix('"') {
+        Some(r) => r.rsplit_once('"').map_or(r, |(a, _)| a),
+        None => rest,
+    };
+    let (name, value) = rest.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some((name.to_uppercase(), value.trim().trim_matches('"').to_string()))
+}
+
+/// Expande `%VAR%` estilo cmd (sin distinguir mayúsculas). `None` si queda algo sin resolver o es un argumento posicional.
+fn expand_vars(s: &str, vars: &std::collections::HashMap<String, String>, dir: &str) -> Option<String> {
+    let mut s = s.to_string();
+    for k in ["%~dp0", "%~DP0", "%~Dp0"] {
+        s = s.replace(k, &format!("{dir}/"));
+    }
+    let mut out = String::new();
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let j = after.find('%');
+        // %1..%9 y %*
+        if after.starts_with('*') || after.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let j = j?;
+        let name = after[..j].to_uppercase();
+        if name == "CD" {
+            out.push_str(dir);
+        } else {
+            out.push_str(vars.get(&name)?);
+        }
+        rest = &after[j + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 /// Lee la línea de `java.exe` de StartServer64.bat (así seguimos los cambios de la versión oficial).
+#[cfg(test)]
 pub fn parse_bat(bat: &str) -> Option<JavaSpec> {
-    let line = bat.lines().map(str::trim).find(|l| {
+    parse_bat_in(bat, Path::new("."), &mut Vec::new())
+}
+
+/// Como `parse_bat`, expandiendo los `SET` previos, `%~dp0`/`%CD%` (= `install`) y descartando `%1`, `%*` y lo no resuelto.
+pub fn parse_bat_in(bat: &str, install: &Path, warns: &mut Vec<String>) -> Option<JavaSpec> {
+    let is_java_line = |l: &str| {
         let low = l.to_lowercase();
-        low.contains("java.exe") && !low.starts_with("rem ") && !low.starts_with("::")
-    })?;
-    let toks = split_bat_tokens(line.trim_start_matches('@'));
+        low.contains("java.exe") && !low.starts_with("rem ") && !low.starts_with("::") && parse_set_line(l).is_none()
+    };
+    let lines: Vec<&str> = bat.lines().map(str::trim).collect();
+    let idx = lines.iter().position(|l| is_java_line(l))?;
+    let dir = install.display().to_string();
+    let mut vars = std::collections::HashMap::new();
+    for l in &lines[..idx] {
+        if let Some((k, v)) = parse_set_line(l) {
+            let v = expand_vars(&v, &vars, &dir).unwrap_or(v);
+            vars.insert(k, v);
+        }
+    }
+    let toks = split_bat_tokens(lines[idx].trim_start_matches('@'));
     let start = toks.iter().position(|t| t.to_lowercase().ends_with("java.exe"))?;
+    let mut expanded: Vec<String> = Vec::new();
+    for t in &toks[start + 1..] {
+        if !t.contains('%') {
+            expanded.push(t.clone());
+            continue;
+        }
+        match expand_vars(t, &vars, &dir) {
+            Some(v) if !v.contains('%') => expanded.push(v),
+            _ => {
+                if matches!(expanded.last().map(String::as_str), Some("-cp" | "-classpath" | "--class-path")) {
+                    expanded.push(String::new());
+                }
+                if !(t.starts_with("%*") || (t.len() == 2 && t.starts_with('%'))) {
+                    warns.push(format!("variable sin resolver en el script oficial, se descarta `{t}`"));
+                }
+            }
+        }
+    }
     let mut vm_args = Vec::new();
     let mut classpath = String::new();
     let mut main_class = String::new();
-    let mut i = start + 1;
-    while i < toks.len() {
-        let t = &toks[i];
+    let mut i = 0;
+    while i < expanded.len() {
+        let t = &expanded[i];
         if t == "-cp" || t == "-classpath" || t == "--class-path" {
-            classpath = toks.get(i + 1).cloned().unwrap_or_default();
+            classpath = expanded.get(i + 1).cloned().unwrap_or_default();
             i += 2;
             continue;
         }
@@ -412,9 +507,45 @@ pub fn parse_bat(bat: &str) -> Option<JavaSpec> {
         return None;
     }
     if classpath.is_empty() {
+        warns.push("el script oficial no trae classpath utilizable; se usa el de por defecto".into());
         classpath = default_java_spec(true).classpath;
     }
     Some(JavaSpec { vm_args, classpath, main_class })
+}
+
+/// ¿El classpath apunta a algo que existe (projectzomboid.jar o la carpeta java/) dentro de la instalación?
+pub fn classpath_valid(cp: &str, install: &Path, windows: bool) -> bool {
+    if cp.is_empty() || cp.contains('%') {
+        return false;
+    }
+    let sep = if windows { ';' } else { ':' };
+    cp.split(sep).filter(|e| !e.is_empty()).any(|e| {
+        let p = install.join(e.replace('\\', "/"));
+        let lower = e.to_lowercase();
+        (lower.ends_with("projectzomboid.jar") && p.is_file()) || (p.is_dir() && lower.trim_end_matches(['/', '.']).ends_with("java"))
+    })
+}
+
+/// Si el classpath no es válido, lo cambia por el de por defecto (con el separador del sistema).
+pub fn finalize_spec(mut spec: JavaSpec, install: &Path, windows: bool, warns: &mut Vec<String>) -> JavaSpec {
+    if !classpath_valid(&spec.classpath, install, windows) {
+        let def = default_java_spec(windows).classpath;
+        warns.push(format!("classpath no válido (`{}`); se usa `{def}`", spec.classpath));
+        spec.classpath = def;
+    }
+    spec
+}
+
+/// Comando efectivo en una línea, con la contraseña de administrador enmascarada.
+pub fn format_command(l: &LaunchSpec) -> String {
+    let mut parts = vec![l.program.clone()];
+    let mut mask = false;
+    for a in &l.args {
+        let v = if mask { "***".to_string() } else { a.clone() };
+        mask = a == "-adminpassword";
+        parts.push(if v.contains(' ') { format!("\"{v}\"") } else { v });
+    }
+    parts.join(" ")
 }
 
 /// Lee ProjectZomboid64.json (mainClass, classpath y vmArgs).
@@ -566,6 +697,114 @@ mod tests {
         let ld = l.env.iter().find(|e| e.0 == "LD_LIBRARY_PATH").unwrap();
         assert_eq!(ld.1, "/inst/linux64:/inst:/inst/jre64/lib/amd64");
         assert_eq!(l.env.iter().find(|e| e.0 == "LD_PRELOAD").unwrap().1, "libjsig.so");
+    }
+
+
+    const BAT_REAL: &str = "@setlocal enableextensions\r\n@cd /d \"%~dp0\"\r\nSET PZ_CLASSPATH=java/;java/projectzomboid.jar\r\n\".\\jre64\\bin\\java.exe\" -Djava.awt.headless=true -Dzomboid.steam=1 -Dzomboid.znetlog=1 -XX:+UseZGC -XX:-CreateCoredumpOnCrash -XX:-OmitStackTraceInFastThrow -Xms16g -Xmx16g -Djava.library.path=natives/ -cp %PZ_CLASSPATH% zombie.network.GameServer -statistic 0 %1 %2 %3\r\nPAUSE\r\n";
+
+    fn install_with_jar() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("java")).unwrap();
+        fs::write(t.path().join("java/projectzomboid.jar"), "x").unwrap();
+        t
+    }
+
+    fn cp_of(l: &LaunchSpec) -> String {
+        let i = l.args.iter().position(|a| a == "-cp").unwrap();
+        l.args[i + 1].clone()
+    }
+
+    #[test]
+    fn bat_set_expands_classpath_and_drops_positionals() {
+        let mut w = vec![];
+        let s = parse_bat_in(BAT_REAL, Path::new("/inst"), &mut w).unwrap();
+        assert_eq!(s.classpath, "java/;java/projectzomboid.jar");
+        assert_eq!(s.main_class, "zombie.network.GameServer");
+        assert!(s.vm_args.contains(&"-Dzomboid.znetlog=1".to_string()));
+        assert!(!s.vm_args.iter().any(|a| a.contains('%')));
+        let t = install_with_jar();
+        let l = build_direct(&inst(t.path(), "srv"), t.path(), true, &finalize_spec(s, t.path(), true, &mut w), 4, "", "", false);
+        assert_eq!(cp_of(&l), "java/;java/projectzomboid.jar");
+        assert_eq!(count(&l.args, "-Xmx"), 1);
+        assert!(!l.args.iter().any(|a| a.contains('%')));
+        assert!(l.args.windows(2).any(|p| p == ["-statistic", "0"]));
+    }
+
+    #[test]
+    fn bat_quoted_set_and_case_insensitive() {
+        let bat = "set \"PZ_CLASSPATH=java/;java/projectzomboid.jar\"\r\n\".\\jre64\\bin\\java.exe\" -Xmx1g -cp %pz_classpath% zombie.network.GameServer %*\r\n";
+        let s = parse_bat(bat).unwrap();
+        assert_eq!(s.classpath, "java/;java/projectzomboid.jar");
+        let bat2 = "@SET  \"PZ_CLASSPATH=a/;b.jar\" \r\njava.exe -cp %PZ_CLASSPATH% x.Main\r\n";
+        assert_eq!(parse_bat(bat2).unwrap().classpath, "a/;b.jar");
+    }
+
+    #[test]
+    fn bat_without_set_falls_back_to_default_classpath() {
+        let t = install_with_jar();
+        let bat = "\"jre64\\bin\\java.exe\" -Xmx1g -cp %PZ_CLASSPATH% zombie.network.GameServer\r\n";
+        let mut w = vec![];
+        let s = parse_bat_in(bat, t.path(), &mut w).unwrap();
+        assert!(w.iter().any(|x| x.contains("%PZ_CLASSPATH%")));
+        let s = finalize_spec(s, t.path(), true, &mut w);
+        assert_eq!(s.classpath, "java/;java/projectzomboid.jar");
+        let l = build_direct(&inst(t.path(), "srv"), t.path(), true, &s, 4, "", "", false);
+        assert_eq!(cp_of(&l), "java/;java/projectzomboid.jar");
+        assert_eq!(count(&l.args, "-Xmx"), 1);
+    }
+
+    #[test]
+    fn unresolved_vars_dropped() {
+        let bat = "java.exe -Dx=%FOO% -Dy=1 -cp java/;java/projectzomboid.jar zombie.network.GameServer %1 %9 %*\r\n";
+        let mut w = vec![];
+        let s = parse_bat_in(bat, Path::new("/i"), &mut w).unwrap();
+        assert_eq!(s.vm_args, ["-Dy=1"]);
+        assert_eq!(w.len(), 1);
+        let bat = "java.exe -Dd=%~dp0lib -Dc=%CD% -cp a zombie.network.GameServer\r\n";
+        let s = parse_bat_in(bat, Path::new("/i"), &mut vec![]).unwrap();
+        assert_eq!(s.vm_args, ["-Dd=/i/lib", "-Dc=/i"]);
+    }
+
+    #[test]
+    fn classpath_validation_against_install() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(!classpath_valid("java/;java/projectzomboid.jar", t.path(), true));
+        let ok = install_with_jar();
+        assert!(classpath_valid("java/;java/projectzomboid.jar", ok.path(), true));
+        assert!(classpath_valid("java/.:java/projectzomboid.jar", ok.path(), false));
+        assert!(!classpath_valid("%PZ_CLASSPATH%", ok.path(), true));
+        // sin jar ni carpeta: se sustituye por el de por defecto, con el separador de cada SO
+        let mut w = vec![];
+        let sp = JavaSpec { vm_args: vec![], classpath: "x/;y.jar".into(), main_class: MAIN_CLASS.into() };
+        assert_eq!(finalize_spec(sp.clone(), t.path(), true, &mut w).classpath, "java/;java/projectzomboid.jar");
+        assert_eq!(finalize_spec(sp, t.path(), false, &mut w).classpath, "java/.:java/projectzomboid.jar");
+        // Linux: ProjectZomboid64.json válido se conserva
+        let j = parse_json(JSON).unwrap();
+        assert_eq!(finalize_spec(j, ok.path(), false, &mut vec![]).classpath, "java/.:java/projectzomboid.jar");
+    }
+
+    #[test]
+    fn command_masks_admin_password() {
+        let t = tempfile::tempdir().unwrap();
+        let mut i = inst(t.path(), "srv");
+        i.admin_password = "secreto 1".into();
+        let l = build_direct(&i, Path::new("/inst"), true, &default_java_spec(true), 4, "", "", false);
+        let c = format_command(&l);
+        assert!(c.contains("-adminpassword ***") && !c.contains("secreto"), "{c}");
+        assert!(c.contains("-cp java/;java/projectzomboid.jar"));
+    }
+
+    #[test]
+    fn class_not_found_is_fatal() {
+        let p: Vec<String> = Zomboid.fatal_line_patterns().iter().map(|s| s.to_string()).collect();
+        for l in [
+            "Causado por: java.lang.ClassNotFoundException: zombie.network.GameServer",
+            "Error: no se ha encontrado o cargado la clase principal zombie.network.GameServer",
+            "Error: Could not find or load main class zombie.network.GameServer",
+        ] {
+            assert!(crate::process::matches_fatal(l, &p), "{l}");
+            assert!(crate::process::fatal_reason(l, 8).contains("Reparar instalación"));
+        }
     }
 
     #[test]
