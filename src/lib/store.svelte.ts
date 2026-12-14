@@ -1,5 +1,5 @@
 import { api, events } from "./api";
-import type { InstanceInfo, ProviderInfo, ServerStatus, SharedStatus, SharingSnapshot } from "./types";
+import type { CloudStatus, InstanceInfo, ProviderInfo, ServerStatus, SharedStatus, SharingSnapshot } from "./types";
 
 export type Dialog =
   | { kind: "new"; copyFrom?: string }
@@ -7,6 +7,7 @@ export type Dialog =
   | { kind: "rename"; id: string }
   | { kind: "delete"; id: string }
   | { kind: "share"; id: string }
+  | { kind: "convert"; id: string }
   | { kind: "join" };
 
 export interface Toast { id: number; text: string; level: "error" | "ok" }
@@ -61,6 +62,23 @@ export const sharing = $state<SharingSnapshot>({
 export const sharedStatus = (id: string): SharedStatus | null =>
   sharing.statuses.find((s) => s.instanceId === id) ?? null;
 export function applySharing(s: SharingSnapshot) { Object.assign(sharing, s); }
+
+export const cloud = $state({ statuses: [] as CloudStatus[] });
+export const cloudStatus = (id: string): CloudStatus | null => cloud.statuses.find((s) => s.instanceId === id) ?? null;
+export const isCloud = (i: { shared?: { syncMode?: string } | null } | null | undefined) => i?.shared?.syncMode === "cloud";
+/** Hay una subida/descarga en curso o una subida pendiente tras parar el servidor. */
+export const cloudBusy = () => cloud.statuses.some((s) =>
+  s.phase === "pushing" || s.phase === "pulling" || (s.hosting && !app.instances.find((i) => i.id === s.instanceId && isActive(i.status))));
+
+/** "hace 3 min" a partir de una fecha ISO. */
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "hace un momento";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  return `hace ${Math.floor(s / 86400)} d`;
+}
 
 /** Pulsa "Iniciar" gestionando esperas y confirmaciones del modo amigos. */
 export async function startServer(id: string) {
@@ -118,6 +136,8 @@ export async function init() {
   });
   applySharing(await api.sharingStatus());
   await events.onSharing(applySharing);
+  cloud.statuses = (await run(api.cloudStatus)) ?? [];
+  await events.onCloud((v) => { cloud.statuses = v; });
   await events.onHandoffDone((e) => toast(`Ya puedes apagar la PC: «${e.name}» está sincronizado con tus amigos.`, "ok"));
   await events.onQuitRequested(() => { app.quitAsk = true; });
 }

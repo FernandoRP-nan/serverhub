@@ -40,7 +40,8 @@ export interface ServerInstance {
 }
 
 export interface Peer { deviceId: string; name: string }
-export interface SharedInfo { groupId: string; folderId: string; role: "owner" | "member"; peers: Peer[] }
+export type SyncMode = "cloud" | "syncthing";
+export interface SharedInfo { groupId: string; folderId: string; role: "owner" | "member"; peers: Peer[]; syncMode?: SyncMode }
 
 export interface InstanceInfo extends ServerInstance {
   status: ServerStatus;
@@ -128,3 +129,39 @@ export interface SharingSnapshot {
   statuses: SharedStatus[];
 }
 export interface HandoffDoneEvent { id: string; name: string }
+
+// ---------- nube del grupo ----------
+export type CloudProvider = "r2" | "b2" | "s3";
+export interface CloudInput {
+  provider: CloudProvider;
+  accountId: string;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  secret: string;
+}
+export interface TestStep { name: string; ok: boolean; detail: string }
+export interface TestReport { ok: boolean; atomicLock: boolean; steps: TestStep[]; message: string }
+export interface RemoteInfo { generation: number; hostName: string | null; updatedAt: string | null }
+export interface CloudHost { name: string; startedAt: string; heartbeatAt: string; isMe: boolean; stale: boolean }
+export interface CloudStatus {
+  instanceId: string;
+  provider: string;
+  bucket: string;
+  endpoint: string;
+  atomicLock: boolean;
+  phase: "idle" | "acquiring" | "pulling" | "pushing" | "error";
+  percent: number;
+  message: string;
+  remote: RemoteInfo | null;
+  localGeneration: number;
+  host: CloudHost | null;
+  hosting: boolean;
+  pushFailed: boolean;
+  error: string | null;
+  start: StartEval;
+  checkedAt: string | null;
+  lastResult: string | null;
+}
+export interface VersionInfo { generation: number; createdAt: string; isCurrent: boolean }

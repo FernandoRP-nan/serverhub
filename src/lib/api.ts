@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  CloudInput, CloudStatus, TestReport, VersionInfo,
   ConfigFile, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
 } from "./types";
@@ -36,7 +37,7 @@ export const api = {
   anyRunning: () => invoke<boolean>("any_running"),
   redetectServers: () => invoke<boolean>("redetect_servers"),
   stopAllServers: () => invoke<void>("stop_all_servers"),
-  quitApp: (stopFirst: boolean) => invoke<void>("quit_app", { stopFirst }),
+  quitApp: (stopFirst: boolean, force = false) => invoke<void>("quit_app", { stopFirst, force }),
   parseArgs: (text: string) => invoke<string[]>("parse_args", { text }),
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
@@ -52,6 +53,17 @@ export const api = {
   acceptPeer: (instanceId: string, deviceId: string) => invoke<void>("accept_peer", { instanceId, deviceId }),
   rejectPeer: (deviceId: string) => invoke<void>("reject_peer", { deviceId }),
   getPublicIp: () => invoke<string>("get_public_ip"),
+  // nube del grupo
+  cloudStatus: () => invoke<CloudStatus[]>("cloud_status"),
+  cloudRefresh: (id?: string) => invoke<CloudStatus[]>("cloud_refresh", { id: id ?? null }),
+  cloudTest: (input: CloudInput) => invoke<TestReport>("cloud_test", { input }),
+  shareInstanceCloud: (id: string, input: CloudInput) => invoke<InstanceInfo>("share_instance_cloud", { id, input }),
+  cloudConvert: (id: string, input: CloudInput) => invoke<InstanceInfo>("cloud_convert", { id, input }),
+  cloudSaveConfig: (id: string, input: CloudInput) => invoke<void>("cloud_save_config", { id, input }),
+  cloudUploadWorld: (id: string) => invoke<void>("cloud_upload_world", { id }),
+  cloudRetryPush: (id: string) => invoke<void>("cloud_retry_push", { id }),
+  cloudListVersions: (id: string) => invoke<VersionInfo[]>("cloud_list_versions", { id }),
+  cloudRestore: (id: string, generation: number) => invoke<void>("cloud_restore", { id, generation }),
 };
 
 export const events = {
@@ -65,6 +77,8 @@ export const events = {
     listen<UpdateProgressEvent>("update-progress", (e) => cb(e.payload)),
   onSharing: (cb: (e: SharingSnapshot) => void): Promise<UnlistenFn> =>
     listen<SharingSnapshot>("sharing-update", (e) => cb(e.payload)),
+  onCloud: (cb: (e: CloudStatus[]) => void): Promise<UnlistenFn> =>
+    listen<CloudStatus[]>("cloud-update", (e) => cb(e.payload)),
   onHandoffDone: (cb: (e: HandoffDoneEvent) => void): Promise<UnlistenFn> =>
     listen<HandoffDoneEvent>("handoff-done", (e) => cb(e.payload)),
   /** Pulsaron "Salir" en la bandeja con servidores en marcha: preguntar al usuario. */

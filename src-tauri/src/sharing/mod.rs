@@ -19,6 +19,10 @@ use tauri::State;
 
 type Res<T> = Result<T, String>;
 
+fn cloud_mode(s: &AppState, id: &str) -> bool {
+    s.store.read(|c| c.instance(id).map(crate::cloud::manager::is_cloud).unwrap_or(false))
+}
+
 #[tauri::command]
 pub fn sharing_status(s: State<'_, AppState>) -> Snapshot {
     s.sync.snapshot()
@@ -42,17 +46,26 @@ pub async fn share_instance(s: State<'_, AppState>, id: String) -> Res<InstanceI
 
 #[tauri::command]
 pub async fn create_invite(s: State<'_, AppState>, id: String) -> Res<String> {
+    if cloud_mode(&s, &id) {
+        return s.cloud.create_invite(&id);
+    }
     s.sync.create_invite(&id).await
 }
 
 #[tauri::command]
 pub async fn join_group(s: State<'_, AppState>, code: String) -> Res<InstanceInfo> {
-    let id = s.sync.join(&code).await?;
+    let id = match invite::AnyInvite::decode(&code)? {
+        invite::AnyInvite::V2(inv) => s.cloud.join(&inv).await?,
+        invite::AnyInvite::V1(_) => s.sync.join(&code).await?,
+    };
     commands::get_instance(s, id)
 }
 
 #[tauri::command]
 pub async fn leave_group(s: State<'_, AppState>, id: String) -> Res<()> {
+    if cloud_mode(&s, &id) {
+        return s.cloud.leave(&id).await;
+    }
     s.sync.leave(&id).await
 }
 

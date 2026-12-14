@@ -1,3 +1,4 @@
+mod cloud;
 mod commands;
 mod import;
 mod logfile;
@@ -45,6 +46,7 @@ pub fn run() {
                 procs: process::ProcessManager::new(app.handle().clone()),
                 registry: providers::Registry::new(),
                 sync: sharing::SyncManager::new(app.handle().clone()),
+                cloud: cloud::CloudManager::new(app.handle().clone()),
             });
 
             let known: Vec<String> = app
@@ -54,6 +56,8 @@ pub fn run() {
             app.state::<AppState>().procs.reattach_orphans(&known);
             app.state::<AppState>().sync.resume_sessions();
             app.state::<AppState>().sync.spawn_loop();
+            app.state::<AppState>().cloud.resume_sessions();
+            app.state::<AppState>().cloud.spawn_loop();
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -78,11 +82,19 @@ pub fn run() {
                             let sync = app.state::<AppState>().sync.clone();
                             sync.finalize_pending().await;
                             sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
+                            let cloud = app.state::<AppState>().cloud.clone();
+                            cloud.finalize_pending().await;
+                            if cloud.wait_pushes().await.is_err() {
+                                // La subida falló: no se cierra; la interfaz explica qué hacer.
+                                show_main(&app);
+                                let _ = tauri::Emitter::emit(&app, "quit-requested", ());
+                                return;
+                            }
                             app.exit(0);
                         });
                     }
                     "quit" => {
-                        let running = app.state::<AppState>().procs.any_running();
+                        let running = app.state::<AppState>().procs.any_running() || app.state::<AppState>().cloud.busy();
                         if running {
                             // Hay servidores en marcha: se pregunta en la interfaz.
                             show_main(app);
@@ -111,7 +123,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<AppState>().procs.any_running() {
+                if window.state::<AppState>().procs.any_running() || window.state::<AppState>().cloud.busy() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -160,6 +172,16 @@ pub fn run() {
             sharing::accept_peer,
             sharing::reject_peer,
             sharing::get_public_ip,
+            cloud::cloud_status,
+            cloud::cloud_refresh,
+            cloud::cloud_test,
+            cloud::share_instance_cloud,
+            cloud::cloud_convert,
+            cloud::cloud_save_config,
+            cloud::cloud_upload_world,
+            cloud::cloud_retry_push,
+            cloud::cloud_list_versions,
+            cloud::cloud_restore,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

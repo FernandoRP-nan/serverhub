@@ -49,6 +49,17 @@ pub struct Peer {
     pub name: String,
 }
 
+/// Cómo se sincroniza un grupo compartido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncMode {
+    /// Cubo S3 (Cloudflare R2, Backblaze B2…) como fuente de verdad.
+    Cloud,
+    /// Syncthing embebido (modo original).
+    #[default]
+    Syncthing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedInfo {
@@ -57,6 +68,8 @@ pub struct SharedInfo {
     pub role: SharedRole,
     #[serde(default)]
     pub peers: Vec<Peer>,
+    #[serde(default)]
+    pub sync_mode: SyncMode,
 }
 
 /// Ajustes del Syncthing embebido.
@@ -84,6 +97,12 @@ pub struct Config {
     pub device_name: Option<String>,
     #[serde(default)]
     pub sync: SyncSettings,
+    /// Identificador aleatorio de esta instalación (bloqueo en la nube).
+    #[serde(default)]
+    pub device_id: Option<String>,
+    /// Credenciales de la nube por grupo (`group_id`). Nunca se envían a la interfaz.
+    #[serde(default)]
+    pub cloud: std::collections::HashMap<String, crate::cloud::s3::CloudConfig>,
 }
 
 impl Config {

@@ -1,6 +1,6 @@
 [package]
 name = "serverhub"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [lib]
@@ -22,7 +22,14 @@ tokio = { version = "1", features = ["process", "io-util", "time", "sync", "rt-m
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+blake3 = "1"
+zstd = "0.13"
+rayon = "1"
+hmac = "0.12"
+sha2 = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+async-trait = "0.1"
 base64 = "0.22"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.4.0"
@@ -31,6 +38,11 @@ tauri-plugin-process = "2.4.0"
 libc = "0.2"
 
 [dev-dependencies]
+http = "1.6.0"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server-auto"] }
+s3s = "0.17"
+s3s-fs = "0.17"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

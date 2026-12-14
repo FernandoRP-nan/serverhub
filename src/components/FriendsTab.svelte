@@ -2,6 +2,7 @@
   import { api } from "../lib/api";
   import { app, run, openDialog, sharing, sharedStatus, toast, refresh } from "../lib/store.svelte";
   import type { InstanceInfo } from "../lib/types";
+  import CloudTab from "./CloudTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
   const sh = $derived(inst.shared ?? null);
@@ -43,6 +44,9 @@
   const pct = (n: number) => `${Math.floor(n)}%`;
 </script>
 
+{#if sh?.syncMode === "cloud"}
+  <CloudTab {inst} />
+{:else}
 <div class="wrap">
   {#if !sh}
     <div class="card">
@@ -116,9 +120,19 @@
       </div>
     {/if}
 
+    {#if owner}
+      <div class="card">
+        <h3>Pasar a la nube</h3>
+        <p class="dim">Con la nube del grupo el mundo siempre está disponible aunque nadie tenga el PC encendido, y solo uno puede hospedar a la vez.
+          Tus amigos tendrán que volver a unirse con un código nuevo.</p>
+        <div><button onclick={() => openDialog({ kind: "convert", id: inst.id })} disabled={running}>Pasar este grupo a la nube</button></div>
+      </div>
+    {/if}
+
     <div><button class="danger" onclick={leave} disabled={busy || running}>{owner ? "Dejar de compartir" : "Salir del grupo"}</button></div>
   {/if}
 </div>
+{/if}
 
 <style>
   .wrap { padding: 16px 22px; display: grid; gap: 12px; overflow: auto; align-content: start; max-width: 760px; }

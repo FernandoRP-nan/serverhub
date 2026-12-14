@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { run, isActive, providerOf, repair, sharedStatus, startServer, sharing } from "../lib/store.svelte";
+  import { run, isActive, providerOf, repair, sharedStatus, startServer, sharing, cloudStatus, isCloud } from "../lib/store.svelte";
   import { STATUS_LABEL, type InstanceInfo } from "../lib/types";
   import StatusDot from "./StatusDot.svelte";
   import ConsoleTab from "./ConsoleTab.svelte";
@@ -15,9 +15,13 @@
   const tabs: [Tab, string][] = [["console", "Consola"], ["settings", "Ajustes"], ["files", "Archivos"], ["version", "Versión"], ["friends", "Amigos"]];
 
   const active = $derived(isActive(inst.status));
-  const ss = $derived(inst.shared ? sharedStatus(inst.id) : null);
-  const hostOther = $derived(ss?.host && !ss.host.isMe ? ss.host : null);
-  const startMsg = $derived(!active && ss && (ss.start.kind === "wait" || ss.start.kind === "blocked") ? ss.start.message : null);
+  const cloudMode = $derived(isCloud(inst));
+  const ss = $derived(inst.shared && !cloudMode ? sharedStatus(inst.id) : null);
+  const cs = $derived(cloudMode ? cloudStatus(inst.id) : null);
+  const hostOther = $derived((cloudMode ? cs?.host : ss?.host) && !(cloudMode ? cs?.host : ss?.host)?.isMe ? (cloudMode ? cs?.host : ss?.host) : null);
+  const startEval = $derived(cloudMode ? cs?.start : ss?.start);
+  const startMsg = $derived(!active && startEval && (startEval.kind === "wait" || startEval.kind === "blocked") ? startEval.message : null);
+  const cloudWorking = $derived(!!cs && (cs.phase === "pushing" || cs.phase === "pulling"));
   const startLocked = $derived(!!startMsg);
   const pending = $derived(inst.shared?.role === "owner" ? sharing.pending : []);
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -72,6 +76,20 @@
 
   {#if startMsg}
     <div class="banner info" role="status"><div class="msg">{startMsg}</div></div>
+  {/if}
+
+  {#if cs && cloudWorking}
+    <div class="banner info" role="status">
+      <div class="msg">{cs.message || "Trabajando con la nube…"}{cs.phase === "pushing" ? " No apagues la PC todavía." : ""}
+        <div class="bar"><div style="width:{cs.percent}%"></div></div></div>
+    </div>
+  {:else if cs?.pushFailed}
+    <div class="banner" role="alert">
+      <div class="msg">{cs.error ?? "No se pudo subir el mundo a la nube."} <b>No apagues la PC hasta que se suba.</b></div>
+      <button class="primary" onclick={() => run(() => api.cloudRetryPush(inst.id))}>Reintentar</button>
+    </div>
+  {:else if cs?.phase === "error" && cs.error}
+    <div class="banner" role="alert"><div class="msg">{cs.error}</div></div>
   {/if}
 
   {#if ss?.handoff}
@@ -140,6 +158,8 @@
   .pill.friends { color: var(--dim); font-weight: 500; }
   .banner.okb { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
   .actions { flex: none; }
+  .bar { height: 5px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+  .bar div { height: 100%; background: var(--accent); transition: width .2s; }
   .banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; margin: 0 22px 8px;
     padding: 10px 14px; border-radius: 8px; border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); }
   .msg { min-width: 0; } .banner pre { margin: 6px 0 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; color: var(--dim); max-height: 110px; overflow: auto; }

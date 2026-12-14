@@ -15,6 +15,7 @@ pub struct AppState {
     pub procs: ProcessManager,
     pub registry: Registry,
     pub sync: crate::sharing::SyncManager,
+    pub cloud: crate::cloud::CloudManager,
 }
 
 type Res<T> = Result<T, String>;
@@ -320,8 +321,12 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
     ensure_stopped(&s, &id)?;
     // Si se comparte, se quita primero de Syncthing: si no, borrar ficheros se propagaría a los amigos.
     let shared = s.store.read(|c| c.instance(&id).map(|i| i.shared.clone()))?;
-    if let Some(sh) = &shared {
+    let syncthing = shared.as_ref().map(|sh| sh.sync_mode == crate::models::SyncMode::Syncthing).unwrap_or(false);
+    if let Some(sh) = shared.as_ref().filter(|_| syncthing) {
         s.sync.remove_folder_everywhere(&sh.folder_id).await?;
+    }
+    if shared.is_some() && !syncthing && s.cloud.busy_for(&id) {
+        return Err("Espera a que termine la subida a la nube antes de eliminarlo".into());
     }
     s.store.write(|cfg| {
         let inst = cfg.instance(&id)?.clone();
@@ -334,6 +339,11 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
                 std::fs::remove_dir_all(&inst_root).map_err(|e| e.to_string())?;
             }
             if let Some(sh) = &inst.shared {
+                if sh.sync_mode == crate::models::SyncMode::Cloud
+                    && !cfg.instances.iter().any(|i| i.shared.as_ref().map(|x| x.group_id == sh.group_id).unwrap_or(false))
+                {
+                    cfg.cloud.remove(&sh.group_id);
+                }
                 let shared_root = root.join("shared").join(&sh.folder_id);
                 if is_inside(&inst.data_dir, &root.join("shared")) && shared_root.is_dir() {
                     std::fs::remove_dir_all(&shared_root).map_err(|e| e.to_string())?;
@@ -352,7 +362,7 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
         }
         Ok(())
     })?;
-    if shared.is_some() {
+    if syncthing {
         s.sync.after_instance_removed().await;
     }
     Ok(())
@@ -550,7 +560,9 @@ pub enum StartOutcome {
 #[tauri::command]
 pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Option<bool>) -> Res<StartOutcome> {
     use crate::sharing::eval::StartEval;
-    let shared = s.store.read(|c| c.instance(&id).map(|i| i.shared.is_some()))?;
+    let (shared, cloud) = s.store.read(|c| {
+        c.instance(&id).map(|i| (crate::sharing::manager::is_syncthing(i), crate::cloud::manager::is_cloud(i)))
+    })?;
     if shared {
         match s.sync.preflight(&id).await? {
             StartEval::Blocked { message } => return Err(message),
@@ -562,6 +574,13 @@ pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Optio
         }
     }
     let plan = build_plan(&s, &id)?;
+    if cloud {
+        // Reserva el servidor en la nube y descarga la última versión del mundo.
+        match s.cloud.begin_start(&id, confirmed == Some(true)).await? {
+            crate::cloud::manager::StartPrep::Confirm(messages) => return Ok(StartOutcome::Confirm { messages }),
+            crate::cloud::manager::StartPrep::Ready => {}
+        }
+    }
     if shared {
         s.sync.acquire_lock(&id)?;
     }
@@ -569,10 +588,15 @@ pub async fn start_instance(s: State<'_, AppState>, id: String, confirmed: Optio
         if shared {
             s.sync.release_lock_quiet(&id);
         }
+        if cloud {
+            s.cloud.cancel_start(&id).await;
+        }
         return Err(e);
     }
     if shared {
         s.sync.begin_hosting(id, false);
+    } else if cloud {
+        s.cloud.begin_hosting(id);
     }
     Ok(StartOutcome::Started)
 }
@@ -600,7 +624,7 @@ pub fn get_logs(s: State<'_, AppState>, id: String) -> Vec<String> {
 
 #[tauri::command]
 pub fn any_running(s: State<'_, AppState>) -> bool {
-    s.procs.any_running()
+    s.procs.any_running() || s.cloud.busy()
 }
 
 /// Vuelve a buscar el servidor existente (solo Linux). Devuelve true si se importó algo.
@@ -613,12 +637,19 @@ pub fn redetect_servers(s: State<'_, AppState>) -> Res<bool> {
 }
 
 #[tauri::command]
-pub async fn quit_app(app: AppHandle, s: State<'_, AppState>, stop_first: bool) -> Res<()> {
+pub async fn quit_app(app: AppHandle, s: State<'_, AppState>, stop_first: bool, force: Option<bool>) -> Res<()> {
     if stop_first {
         let procs = s.procs.clone();
         procs.stop_all_and_wait().await;
         s.sync.finalize_pending().await;
         s.sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
+        s.cloud.finalize_pending().await;
+        // Nunca se cierra a mitad de una subida salvo que el usuario lo fuerce.
+        if let Err(e) = s.cloud.wait_pushes().await {
+            if force != Some(true) {
+                return Err(e);
+            }
+        }
     }
     app.exit(0);
     Ok(())
@@ -631,7 +662,8 @@ pub async fn stop_all_servers(s: State<'_, AppState>) -> Res<()> {
     procs.stop_all_and_wait().await;
     s.sync.finalize_pending().await;
     s.sync.wait_handoffs(std::time::Duration::from_secs(30)).await;
-    Ok(())
+    s.cloud.finalize_pending().await;
+    s.cloud.wait_pushes().await
 }
 
 /// Abre el fichero de log persistente de la instancia con el programa por defecto.

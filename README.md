@@ -8,7 +8,7 @@ Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 
 - Inicia y detiene servidores, con consola en vivo, registro persistente y detección de caídas.
 - Edita la configuración (ajustes, archivos `.ini`, sandbox) desde la propia app.
 - Varias instancias, clonado, ramas de versión y bandeja del sistema (los servidores siguen vivos al cerrar la ventana).
-- **Modo amigos**: comparte un servidor con tus amigos. El mundo se sincroniza entre PCs con Syncthing (incluido en la app) y solo una persona a la vez actúa como anfitrión.
+- **Modo amigos**: comparte un servidor con tus amigos. El mundo se sincroniza entre PCs con la **Nube del grupo** (S3 / Cloudflare R2, recomendado) o con Syncthing (incluido en la app), y solo una persona a la vez actúa como anfitrión.
 - Actualización automática de la propia app desde GitHub Releases.
 
 ## Instalación para amigos (Windows)
@@ -26,6 +26,31 @@ En Linux hay `.AppImage` y `.deb` en la misma página.
 - Al detener el servidor, ServerHub sincroniza el mundo con tus amigos y libera el turno.
 - **Deja la PC encendida hasta que ServerHub diga «Ya puedes apagar la PC»**: ese aviso confirma que el mundo ya está en manos de tus amigos. Si apagas antes, el siguiente anfitrión podría no tener tu progreso.
 - Si un anfitrión desaparece sin detener el servidor, el bloqueo se considera abandonado tras 3 minutos sin latido (salvo que su PC siga conectada por Syncthing); arrancar entonces pide confirmación.
+
+## Nube del grupo (recomendado)
+
+Además de Syncthing, un grupo puede usar **un almacenamiento en la nube compatible con S3** (Cloudflare R2, Backblaze B2 o cualquier S3) como fuente de verdad del mundo. Así el mundo siempre está disponible aunque nadie tenga el PC encendido, y el bloqueo de «quién hospeda» es atómico.
+
+- Al **iniciar**, ServerHub reserva el servidor en la nube (si otro lo tiene prendido verás «Lo tiene prendido X desde HH:MM»), descarga solo lo que cambió desde tu última versión y arranca.
+- Mientras corre, late cada 60 s. Al **detener**, sube solo los cambios (empaquetados en bloques de ~32 MB, no un objeto por archivo), publica la versión nueva y libera el turno. **Espera a «Ya puedes apagar la PC».** Si falla la red, el servidor sigue reservado a tu nombre, se reintenta solo y aparece «Reintentar». Al salir de la app o actualizarla, ServerHub espera a que termine la subida.
+- Si un anfitrión desaparece, pasados 3 minutos sin latido se puede tomar su lugar (pide confirmación).
+- La nube guarda las **últimas 5 versiones**; en la pestaña Amigos puedes **restaurar una versión anterior** (pasa a ser la más nueva). Los bloques sin uso se borran solos.
+- Las credenciales se guardan en `config.json` (permisos 0600). El **código de invitación `SH2-…` contiene el acceso a la nube**: pásalo solo a gente de confianza. Quien lo pegue no necesita Syncthing; su primer «Iniciar» descarga el mundo. Los códigos `SH1-…` (Syncthing) siguen funcionando. Un dueño puede pasar un grupo de Syncthing a la nube desde la pestaña Amigos.
+
+### Crear tu nube gratis en Cloudflare R2
+
+El plan gratuito de R2 (10 GB, 1 millón de operaciones al mes) sobra para un mundo de Project Zomboid.
+
+1. Crea una cuenta en <https://dash.cloudflare.com> (pide una tarjeta para verificar; el plan gratuito no cobra).
+2. En el panel entra en **R2 Object Storage** y actívalo.
+3. **Create bucket** con el nombre `serverhub`.
+4. En R2, **Manage API tokens** → **Create API token**.
+5. Permisos **Object Read & Write**, limitado **solo al bucket `serverhub`**.
+6. Copia el **Access Key ID** y el **Secret Access Key** (el secreto solo se muestra una vez).
+7. Copia tu **Account ID** (página principal de R2).
+8. En ServerHub: *Compartir con amigos* → **Nube** → pega Account ID, bucket, Access Key ID y Secret → **Probar conexión** → **Compartir y subir mundo**.
+
+Para Backblaze B2 o S3 propio elige ese proveedor y escribe el endpoint (por ejemplo `https://s3.us-west-004.backblazeb2.com`), el bucket y la clave. «Probar conexión» comprueba escritura, lectura, lectura por rango, borrado y escrituras condicionales; si el almacén no las admite se usa un bloqueo no atómico con aviso.
 
 ## Añadir un juego nuevo
 

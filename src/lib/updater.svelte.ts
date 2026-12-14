@@ -2,7 +2,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getVersion } from "@tauri-apps/api/app";
 import { api } from "./api";
-import { app, isActive, toast } from "./store.svelte";
+import { app, isActive, toast, cloudBusy } from "./store.svelte";
 
 export const updater = $state({
   version: "",
@@ -48,7 +48,8 @@ export async function installUpdate() {
     `Se detendrán los servidores encendidos (${running.map((s) => s.name).join(", ")}) y se sincronizarán antes de actualizar.\n\n¿Continuar?`)) return;
   updater.installing = true;
   try {
-    if (running.length) await api.stopAllServers();
+    // También espera a las subidas a la nube pendientes; si fallan, la actualización se aborta.
+    if (running.length || cloudBusy()) await api.stopAllServers();
     await pending.downloadAndInstall();
     await relaunch();
   } catch (e) {

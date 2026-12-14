@@ -1,7 +1,9 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { app, closeDialog, run, refresh, select, isActive, sharing, toast } from "../lib/store.svelte";
+  import { app, closeDialog, run, refresh, select, isActive, sharing, toast, cloudStatus } from "../lib/store.svelte";
   import Modal from "./Modal.svelte";
+  import CloudForm from "./CloudForm.svelte";
+  import type { CloudInput, TestReport } from "../lib/types";
 
   const d = $derived(app.dialog);
   const target = $derived(d && "id" in d ? app.instances.find((i) => i.id === d.id) ?? null : null);
@@ -16,6 +18,13 @@
   // --- clonar / renombrar ---
   let text = $state("");
   let delFiles = $state(false);
+  // --- compartir / pasar a la nube ---
+  const emptyCloud = (): CloudInput => ({ provider: "r2", accountId: "", endpoint: "", region: "", bucket: "serverhub", accessKeyId: "", secret: "" });
+  let sMode = $state<"cloud" | "syncthing">("cloud");
+  let sCloud = $state<CloudInput>(emptyCloud());
+  let sReport = $state<TestReport | null>(null);
+  let uploadId = $state<string | null>(null);
+  const up = $derived(uploadId ? cloudStatus(uploadId) : null);
   // --- unirse ---
   let jCode = $state("");
   let jName = $state("");
@@ -31,8 +40,8 @@
     busy = false; delFiles = false;
     if (cur.kind === "join") {
       jCode = ""; jName = sharing.deviceName;
-    } else if (cur.kind === "share") {
-      // sin campos
+    } else if (cur.kind === "share" || cur.kind === "convert") {
+      sMode = "cloud"; sCloud = emptyCloud(); sReport = null; uploadId = null;
     } else if (cur.kind === "new") {
       nProvider = app.providers[0]?.id ?? ""; nName = ""; nBranch = "public"; nCustom = "";
       nCopy = cur.copyFrom ?? "";
@@ -66,8 +75,30 @@
   });
   const share = () => guard(async () => {
     if (!d || d.kind !== "share") return;
-    const r = await run(() => api.shareInstance(d.id), "Servidor compartido. Genera un código en la pestaña Amigos.");
-    if (r) { await refresh(); select(r.id); closeDialog(); }
+    if (sMode === "syncthing") {
+      const r = await run(() => api.shareInstance(d.id), "Servidor compartido. Genera un código en la pestaña Amigos.");
+      if (r) { await refresh(); select(r.id); closeDialog(); }
+      return;
+    }
+    const r = await run(() => api.shareInstanceCloud(d.id, sCloud));
+    if (!r) return;
+    await refresh(); select(r.id);
+    uploadId = r.id;
+    const ok = await run(() => api.cloudUploadWorld(r.id), "Mundo subido a la nube. Genera un código en la pestaña Amigos.");
+    uploadId = null;
+    if (ok === undefined) toast("El servidor ya está compartido, pero la subida falló. Reintenta desde la pestaña Amigos.");
+    closeDialog();
+  });
+  const convert = () => guard(async () => {
+    if (!d || d.kind !== "convert") return;
+    const r = await run(() => api.cloudConvert(d.id, sCloud));
+    if (!r) return;
+    await refresh();
+    uploadId = r.id;
+    const ok = await run(() => api.cloudUploadWorld(r.id), "Mundo subido a la nube. Genera un código nuevo para tus amigos.");
+    uploadId = null;
+    if (ok === undefined) toast("El grupo ya usa la nube, pero la subida falló. Reintenta desde la pestaña Amigos.");
+    closeDialog();
   });
   const join = () => guard(async () => {
     if (jName.trim() && jName.trim() !== sharing.deviceName) {
@@ -76,7 +107,9 @@
     const r = await run(() => api.joinGroup(jCode));
     if (r) {
       await refresh(); select(r.id); closeDialog();
-      toast("Te has unido. Cuando el dueño te acepte, el mundo empezará a descargarse.", "ok");
+      toast(jCode.trim().startsWith("SH2-")
+        ? "Te has unido. Pulsa «Iniciar» para descargar el mundo de la nube."
+        : "Te has unido. Cuando el dueño te acepte, el mundo empezará a descargarse.", "ok");
     }
   });
   const del = () => guard(async () => {
@@ -132,14 +165,49 @@
     </form>
   </Modal>
 {:else if d?.kind === "share"}
-  <Modal title={`Compartir «${target?.name ?? ""}» con amigos`} onclose={closeDialog}>
+  <Modal title={`Compartir «${target?.name ?? ""}» con amigos`} onclose={() => !uploadId && closeDialog()} width={500}>
     <div class="f">
       <p class="p">Tus amigos podrán prender este servidor en su PC y tú en el tuyo, siempre de uno en uno, con el mismo mundo.</p>
-      <p class="p dim">Si el servidor usa una carpeta propia de ServerHub, se comparte tal cual. Si usa otra (por ejemplo ~/Zomboid),
-        se crea una copia «{target?.name} (compartido)» y el original no se toca.</p>
+      {#if uploadId}
+        <div class="up"><div class="bar"><div style="width:{up?.percent ?? 0}%"></div></div>
+          <span class="small">{up?.message || "Preparando la subida…"}</span>
+          <span class="hint">No cierres ServerHub hasta que termine.</span></div>
+      {:else}
+        <div class="modes">
+          <label class="mode" class:on={sMode === "cloud"}><input type="radio" bind:group={sMode} value="cloud" />
+            <span><b>Nube (recomendado)</b><br /><span class="dim small">El mundo vive en un almacenamiento en la nube (gratis con Cloudflare R2): siempre disponible aunque nadie tenga el PC encendido, y solo uno hospeda a la vez.</span></span></label>
+          <label class="mode" class:on={sMode === "syncthing"}><input type="radio" bind:group={sMode} value="syncthing" />
+            <span><b>Solo Syncthing</b><br /><span class="dim small">Sincronización directa entre vuestros PCs, sin cuenta. Hace falta que haya alguien conectado para recibir el mundo.</span></span></label>
+        </div>
+        {#if sMode === "cloud"}
+          <CloudForm bind:value={sCloud} bind:report={sReport} />
+        {/if}
+        <p class="p dim">Si el servidor usa una carpeta propia de ServerHub, se comparte tal cual. Si usa otra (por ejemplo ~/Zomboid),
+          se crea una copia «{target?.name} (compartido)» y el original no se toca.</p>
+      {/if}
       <div class="foot">
-        <button onclick={closeDialog}>Cancelar</button>
-        <button class="primary" disabled={busy || (!!target && isActive(target.status))} onclick={share}>{busy ? "Compartiendo…" : "Compartir"}</button>
+        <button onclick={closeDialog} disabled={!!uploadId}>Cancelar</button>
+        <button class="primary" disabled={busy || !!uploadId || (!!target && isActive(target.status)) || (sMode === "cloud" && !sReport?.ok)} onclick={share}>
+          {busy ? (sMode === "cloud" ? "Subiendo mundo…" : "Compartiendo…") : sMode === "cloud" ? "Compartir y subir mundo" : "Compartir"}</button>
+      </div>
+      {#if sMode === "cloud" && !sReport?.ok && !uploadId}<span class="hint">Pulsa «Probar conexión»: hasta que funcione no se puede compartir.</span>{/if}
+    </div>
+  </Modal>
+{:else if d?.kind === "convert"}
+  <Modal title={`Pasar «${target?.name ?? ""}» a la nube`} onclose={() => !uploadId && closeDialog()} width={500}>
+    <div class="f">
+      <p class="p">El grupo dejará de usar Syncthing y su mundo se subirá a la nube. Tus archivos locales se conservan.</p>
+      <div class="notice small">Tus amigos tendrán que salir del grupo y volver a unirse con el código nuevo (SH2) que generes después.</div>
+      {#if uploadId}
+        <div class="up"><div class="bar"><div style="width:{up?.percent ?? 0}%"></div></div>
+          <span class="small">{up?.message || "Preparando la subida…"}</span></div>
+      {:else}
+        <CloudForm bind:value={sCloud} bind:report={sReport} />
+      {/if}
+      <div class="foot">
+        <button onclick={closeDialog} disabled={!!uploadId}>Cancelar</button>
+        <button class="primary" disabled={busy || !!uploadId || (!!target && isActive(target.status)) || !sReport?.ok} onclick={convert}>
+          {busy ? "Subiendo mundo…" : "Pasar a la nube y subir mundo"}</button>
       </div>
     </div>
   </Modal>
@@ -147,10 +215,12 @@
   <Modal title="Unirse con un código" onclose={closeDialog}>
     <form class="f" onsubmit={(e) => { e.preventDefault(); join(); }}>
       <label class="field"><span class="lbl">Código de invitación</span>
-        <textarea class="mono" rows="3" bind:value={jCode} placeholder="SH1-…"></textarea></label>
+        <textarea class="mono" rows="3" bind:value={jCode} placeholder="SH1-… o SH2-…"></textarea></label>
       <label class="field"><span class="lbl">Tu nombre</span>
         <input type="text" bind:value={jName} placeholder="Cómo te ven tus amigos" /></label>
-      <span class="hint">Se instalará el servidor si hace falta y se descargará el mundo cuando el dueño te acepte.</span>
+      <span class="hint">{jCode.trim().startsWith("SH2-")
+        ? "Se instalará el servidor si hace falta; el mundo se descargará de la nube la primera vez que pulses «Iniciar»."
+        : "Se instalará el servidor si hace falta y se descargará el mundo cuando el dueño te acepte."}</span>
       <div class="foot">
         <button type="button" onclick={closeDialog}>Cancelar</button>
         <button class="primary" disabled={busy || !jCode.trim()}>{busy ? "Uniéndose…" : "Unirse"}</button>
@@ -179,4 +249,11 @@
   .f { display: grid; gap: 12px; }
   .p { margin: 0; }
   .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .modes { display: grid; gap: 8px; }
+  .mode { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+  .mode.on { border-color: var(--accent); }
+  .mode input { width: auto; margin-top: 3px; }
+  .up { display: grid; gap: 6px; }
+  .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); transition: width .2s; }
 </style>

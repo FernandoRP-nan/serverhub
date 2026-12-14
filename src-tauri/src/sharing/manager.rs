@@ -7,7 +7,7 @@ use super::lock::{self, decide_lock, HostLock, LockDecision};
 use super::ops;
 use super::proc;
 use crate::commands::{self, AppState};
-use crate::models::{Peer, ServerInstance, SharedInfo, SharedRole};
+use crate::models::{Peer, ServerInstance, SharedInfo, SharedRole, SyncMode};
 use crate::util::serverhub_root;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -126,6 +126,11 @@ pub struct SyncManager {
 const CONFLICT_REFRESH: Duration = Duration::from_secs(30);
 /// Margen tras parar para que Syncthing detecte nuestros cambios antes de dar por bueno el 100 %.
 const HANDOFF_SETTLE: Duration = Duration::from_secs(6);
+
+/// Instancia compartida por Syncthing (las de nube no usan este gestor).
+pub fn is_syncthing(i: &ServerInstance) -> bool {
+    i.shared.as_ref().map(|s| s.sync_mode == SyncMode::Syncthing).unwrap_or(false)
+}
 
 pub fn default_device_name() -> String {
     std::env::var("USER")
@@ -264,7 +269,7 @@ impl SyncManager {
     }
 
     async fn stop_if_unused(&self) {
-        let any = self.st().store.read(|c| c.instances.iter().any(|i| i.shared.is_some()));
+        let any = self.st().store.read(|c| c.instances.iter().any(is_syncthing));
         if !any {
             self.shutdown().await;
             self.rt(|r| {
@@ -304,7 +309,7 @@ impl SyncManager {
         let shared: Vec<ServerInstance> = self
             .st()
             .store
-            .read(|c| c.instances.iter().filter(|i| i.shared.is_some()).cloned().collect());
+            .read(|c| c.instances.iter().filter(|i| is_syncthing(i)).cloned().collect());
         if shared.is_empty() {
             return;
         }
@@ -549,8 +554,8 @@ impl SyncManager {
 
     fn shared_instance(&self, id: &str) -> Res<ServerInstance> {
         let inst = self.st().store.read(|c| c.instance(id).cloned())?;
-        if inst.shared.is_none() {
-            return Err("Este servidor no está compartido".into());
+        if !is_syncthing(&inst) {
+            return Err("Este servidor no está compartido por Syncthing".into());
         }
         Ok(inst)
     }
@@ -688,7 +693,7 @@ impl SyncManager {
     /// Reengancha el latido de servidores recuperados tras reiniciar ServerHub.
     pub fn resume_sessions(&self) {
         let ids: Vec<String> = self.st().store.read(|c| {
-            c.instances.iter().filter(|i| i.shared.is_some()).map(|i| i.id.clone()).collect()
+            c.instances.iter().filter(|i| is_syncthing(i)).map(|i| i.id.clone()).collect()
         });
         for id in ids {
             if self.st().procs.status(&id).is_active() {
@@ -756,6 +761,7 @@ impl SyncManager {
                     folder_id: folder_id.clone(),
                     role: SharedRole::Owner,
                     peers: vec![],
+                    sync_mode: SyncMode::Syncthing,
                 });
                 Ok(())
             })
@@ -839,6 +845,7 @@ impl SyncManager {
                     folder_id: inv.folder_id.clone(),
                     role: SharedRole::Member,
                     peers: vec![Peer { device_id: inv.owner_device_id.clone(), name: inv.owner_name.clone() }],
+                    sync_mode: SyncMode::Syncthing,
                 }),
             });
             Ok(())
