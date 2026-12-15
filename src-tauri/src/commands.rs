@@ -8,7 +8,7 @@ use crate::util::{self, serverhub_root, slugify};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
     pub store: Store,
@@ -16,6 +16,7 @@ pub struct AppState {
     pub registry: Registry,
     pub sync: crate::sharing::SyncManager,
     pub cloud: crate::cloud::CloudManager,
+    pub tunnel: crate::tunnel::TunnelManager,
 }
 
 type Res<T> = Result<T, String>;
@@ -67,7 +68,6 @@ pub struct InstancePatch {
     pub extra_args: Option<Vec<String>>,
     /// Memoria del servidor en GB para este PC; 0 = automática.
     pub memory_gb: Option<u32>,
-    pub use_official_script: Option<bool>,
 }
 
 // ---------- helpers ----------
@@ -291,7 +291,6 @@ pub fn create_instance(
                 auto_update_on_start: true,
                 extra_args: vec![],
                 memory_gb: None,
-                use_official_script: false,
                 created_at: chrono::Utc::now(),
                 shared: None,
             };
@@ -401,9 +400,6 @@ pub fn update_instance_settings(s: State<'_, AppState>, id: String, patch: Insta
         }
         if let Some(v) = patch.memory_gb {
             i.memory_gb = if v == 0 { None } else { Some(v) };
-        }
-        if let Some(v) = patch.use_official_script {
-            i.use_official_script = v;
         }
         Ok(())
     })
@@ -572,7 +568,15 @@ pub async fn ensure_steamcmd() -> Res<String> {
     steam::ensure_steamcmd().await.map(|p| p.display().to_string())
 }
 
-fn build_plan(s: &AppState, id: &str) -> Res<StartPlan> {
+fn build_plan(app: &AppHandle, s: &AppState, id: &str) -> Res<StartPlan> {
+    // Sin contraseña de admin el servidor la pediría por consola: se genera y se guarda una.
+    s.store.write(|cfg| {
+        let i = cfg.instances.iter_mut().find(|i| i.id == id).ok_or("Servidor no encontrado")?;
+        if i.admin_password.trim().is_empty() {
+            i.admin_password = util::random_password();
+        }
+        Ok(())
+    })?;
     s.store.read(|cfg| {
         let inst = cfg.instance(id)?;
         let ins = cfg.installation(&inst.installation_id)?;
@@ -597,7 +601,19 @@ fn build_plan(s: &AppState, id: &str) -> Res<StartPlan> {
         }
         Ok::<_, String>(StartPlan {
             id: id.to_string(),
-            spec: p.build_launch(inst, ins),
+            launch: {
+                let app = app.clone();
+                let id = id.to_string();
+                Box::new(move || {
+                    let s = app.state::<AppState>();
+                    s.store.read(|c| {
+                        let inst = c.instance(&id)?;
+                        let ins = c.installation(&inst.installation_id)?;
+                        s.registry.get(&inst.provider)?.build_launch(inst, ins)
+                    })
+                })
+            },
+            admin_password: inst.admin_password.clone(),
             ready_pattern: p.ready_line_pattern().map(str::to_string),
             stop_commands: p.graceful_stop_commands(),
             fatal_patterns: p.fatal_line_patterns().into_iter().map(str::to_string).collect(),
@@ -635,7 +651,7 @@ pub async fn start_instance(app: AppHandle, s: State<'_, AppState>, id: String, 
             _ => {}
         }
     }
-    let plan = build_plan(&s, &id)?;
+    let plan = build_plan(&app, &s, &id)?;
     if cloud {
         // Reserva el servidor en la nube y descarga la última versión del mundo.
         match s.cloud.begin_start(&id, confirmed == Some(true)).await? {

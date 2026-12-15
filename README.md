@@ -54,6 +54,22 @@ El plan gratuito de R2 (10 GB, 1 millón de operaciones al mes) sobra para un mu
 
 Para Backblaze B2 o S3 propio elige ese proveedor y escribe el endpoint (por ejemplo `https://s3.us-west-004.backblazeb2.com`), el bucket y la clave. «Probar conexión» comprueba escritura, lectura, lectura por rango, borrado y escrituras condicionales; si el almacén no las admite se usa un bloqueo no atómico con aviso.
 
+## Túnel (playit.gg)
+
+Si algún amigo tiene CGNAT o doble router, nadie puede entrar cuando él aloja. El **túnel integrado** lo resuelve: todos entran por una dirección fija (`IP:puerto`) sin abrir puertos ni tocar el router, aloje quien aloje.
+
+**Configuración (una sola vez, solo quien creó el grupo):**
+1. Pestaña Amigos → tarjeta «Túnel (playit.gg)» → **Vincular con playit**.
+2. Se abre playit.gg en el navegador: crea una cuenta gratuita (verifica el correo) o inicia sesión y acepta la vinculación.
+3. ServerHub crea el túnel (2 puertos UDP), ajusta `DefaultPort` y `UDPPort` del servidor a esos puertos y comparte el túnel con el grupo. Los amigos que ya están lo reciben solos; los nuevos lo traen en su código de invitación.
+
+**Para jugar:** en Project Zomboid → Unirse → añadir servidor → IP y puerto de «Dirección del grupo» → **desmarca «Usar relé de Steam»**.
+
+- La opción «Conexión» (Automática / Directa / Túnel) se elige por PC. «Automática» usa el túnel si el grupo lo tiene. Con túnel no hace falta permitir el Firewall ni abrir puertos.
+- El agente de playit se ejecuta solo en el PC que aloja, mientras el servidor corre, y se cierra al detenerlo.
+- La clave de playit se guarda en `config.json` (0600) y en la nube del grupo (`tunnel.json`) y en los códigos de invitación: pasa los códigos solo a gente de confianza.
+- El plan gratuito de playit puede tener límites; si la creación falla, ServerHub muestra el motivo exacto y el modo directo sigue funcionando. Detalles técnicos en `docs/playit-notes.md`.
+
 ## Añadir un juego nuevo
 
 Cada juego es un proveedor que implementa el trait `GameProvider` en [`src-tauri/src/providers/mod.rs`](src-tauri/src/providers/mod.rs). Mira [`zomboid.rs`](src-tauri/src/providers/zomboid.rs) como ejemplo y registra el nuevo proveedor en `Registry::new()`.

@@ -36,7 +36,6 @@ export interface ServerInstance {
   autoUpdateOnStart: boolean;
   extraArgs: string[];
   memoryGb?: number | null;
-  useOfficialScript?: boolean;
   createdAt: string;
   shared?: SharedInfo | null;
 }
@@ -69,7 +68,6 @@ export interface InstancePatch {
   extraArgs?: string[];
   /** GB para este PC; 0 = automática. */
   memoryGb?: number;
-  useOfficialScript?: boolean;
 }
 
 export interface ConfigFile {
@@ -163,11 +161,22 @@ export interface HostInfo {
   upnpEnabled: boolean | null;
   steamHint: string;
   ready?: boolean;
-  upnpStatus?: "checking" | "ok" | "failed" | "unavailable" | null;
+  upnpStatus?: "checking" | "ok" | "failed" | "disabled" | "unknown" | null;
   gatewayExternalIp?: string | null;
   cgnatSuspected?: boolean;
+  doubleRouterSuspected?: boolean;
   firewallStatus?: "allowed" | "blocked" | "unknown" | null;
+  /** `ip:puerto` del túnel de playit si el anfitrión conecta por túnel. */
+  tunnelAddress?: string | null;
+  tunnelReady?: boolean;
+  tunnelError?: string | null;
 }
+export type ConnMode = "auto" | "direct" | "tunnel";
+export interface TunnelView {
+  configured: boolean; host: string; hostname: string; port: number; udpPort: number;
+  mode: ConnMode; useTunnel: boolean; linked: boolean; canPair: boolean;
+}
+export interface TunnelPairEvent { id: string; message: string; url: string | null }
 export interface FirewallStatus { kind: "windows" | "firewalld" | "none" | "error"; allowed: boolean; blocked: boolean; ports: string; message?: string | null }
 export interface ProbeTarget { addr: string; ok: boolean; rttMs: number | null; pong: boolean }
 export interface ProbeResult { public: ProbeTarget | null; lan: ProbeTarget | null }
@@ -201,6 +210,7 @@ export interface CloudStatus {
   lastResult: string | null;
   members: MemberView[];
   removed: boolean;
+  tunnel: TunnelView | null;
 }
 export interface VersionInfo { generation: number; createdAt: string; isCurrent: boolean }
 

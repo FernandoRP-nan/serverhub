@@ -98,9 +98,13 @@ pub struct InviteV2 {
     pub display_name: String,
     pub admin_password: String,
     pub cloud: CloudInvite,
+    /// Túnel de playit.gg del grupo (con su secreto). Opcional: las invitaciones anteriores no lo traen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<crate::tunnel::TunnelInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum AnyInvite {
     V1(Invite),
     V2(InviteV2),
@@ -264,6 +268,7 @@ mod tests {
                 secret: "SK+/=".into(),
                 atomic_lock: true,
             },
+            tunnel: None,
         };
         let code = v2.encode();
         assert!(code.starts_with("SH2-"));
@@ -289,5 +294,46 @@ mod tests {
         // la configuración de nube se reconstruye idéntica
         let cfg: CloudConfig = (&InviteV2::decode(&code).unwrap().cloud).into();
         assert_eq!(CloudInvite::from(&cfg), InviteV2::decode(&code).unwrap().cloud);
+    }
+
+    #[test]
+    fn invite_v2_with_tunnel_roundtrip_and_old_code_compat() {
+        let mut v2 = InviteV2 {
+            v: 2,
+            group_id: "g-1234".into(),
+            folder_id: "sh-abcd1234".into(),
+            owner_name: "Ana".into(),
+            provider: "zomboid".into(),
+            branch: "public".into(),
+            server_name: "mundo".into(),
+            display_name: "Mundo".into(),
+            admin_password: "pw".into(),
+            cloud: CloudInvite {
+                provider: "r2".into(),
+                endpoint: "https://abc.r2.cloudflarestorage.com".into(),
+                region: "auto".into(),
+                bucket: "serverhub".into(),
+                prefix: "serverhub/g-1234/".into(),
+                access_key_id: "AK".into(),
+                secret: "SK".into(),
+                atomic_lock: true,
+            },
+            tunnel: None,
+        };
+        // Sin túnel el JSON no cambia respecto a las invitaciones anteriores (sin la clave `tunnel`).
+        let plain = v2.encode();
+        let body = URL_SAFE_NO_PAD.decode(plain.strip_prefix(PREFIX_V2).unwrap()).unwrap();
+        assert!(!String::from_utf8(body).unwrap().contains("tunnel"));
+        assert_eq!(InviteV2::decode(&plain).unwrap().tunnel, None);
+        v2.tunnel = Some(crate::tunnel::TunnelInfo {
+            secret: "00ff".into(),
+            tunnel_id: "t-1".into(),
+            host: "203.0.113.9".into(),
+            hostname: "ex.example".into(),
+            port: 10233,
+            udp_port: 10234,
+        });
+        let code = v2.encode();
+        assert_eq!(InviteV2::decode(&code).unwrap(), v2);
     }
 }

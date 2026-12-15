@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { app, closeDialog, run, refresh, select, isActive, sharing, toast, cloudStatus } from "../lib/store.svelte";
+  import { app, answerFirewall, closeDialog, run, refresh, select, isActive, sharing, toast, cloudStatus } from "../lib/store.svelte";
   import Modal from "./Modal.svelte";
   import CloudForm from "./CloudForm.svelte";
   import type { CloudInput, TestReport } from "../lib/types";
@@ -226,6 +226,16 @@
         <button class="primary" disabled={busy || !jCode.trim()}>{busy ? "Uniéndose…" : "Unirse"}</button>
       </div>
     </form>
+  </Modal>
+{:else if d?.kind === "firewall"}
+  <Modal title="Firewall de Windows" onclose={closeDialog}>
+    <div class="f">
+      <p class="p">Para que tus amigos puedan entrar, Windows necesita permitir el servidor. Se pedirá permiso de administrador una sola vez.</p>
+      <div class="foot">
+        <button onclick={() => answerFirewall(false)}>Continuar sin permitir</button>
+        <button class="primary" onclick={() => answerFirewall(true)}>Permitir y continuar</button>
+      </div>
+    </div>
   </Modal>
 {:else if d?.kind === "delete"}
   <Modal title={`Eliminar «${target?.name ?? ""}»`} onclose={closeDialog}>

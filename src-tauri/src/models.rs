@@ -32,9 +32,6 @@ pub struct ServerInstance {
     /// Memoria del servidor en GB solo para este PC (`None` = automática). No se sincroniza.
     #[serde(default)]
     pub memory_gb: Option<u32>,
-    /// Usar el script oficial (start-server) en vez de lanzar Java directamente.
-    #[serde(default)]
-    pub use_official_script: bool,
     pub created_at: DateTime<Utc>,
     /// Presente si el servidor se comparte con amigos (carpeta de Syncthing).
     #[serde(default)]
@@ -116,6 +113,9 @@ pub struct Config {
     /// Credenciales de la nube por grupo (`group_id`). Nunca se envían a la interfaz.
     #[serde(default)]
     pub cloud: std::collections::HashMap<String, crate::cloud::s3::CloudConfig>,
+    /// Túnel de playit.gg por grupo (`group_id`). Contiene el secreto del agente; nunca se envía a la interfaz.
+    #[serde(default)]
+    pub tunnels: std::collections::HashMap<String, crate::tunnel::TunnelConf>,
 }
 
 impl Config {

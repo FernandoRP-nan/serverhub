@@ -220,9 +220,11 @@ async fn full_flow_against_local_s3_server() {
             steam_hint: crate::hostinfo::STEAM_HINT.into(),
             ready: true,
             upnp_status: Some("ok".into()),
+            double_router_suspected: false,
             gateway_external_ip: Some("203.0.113.7".into()),
             cgnat_suspected: false,
             firewall_status: Some("allowed".into()),
+            ..Default::default()
         });
         let Beat::Ok(e2) = lock::heartbeat(&s, &mut l, &etag, Utc::now(), true).await.unwrap() else { panic!() };
         let Beat::Ok(_) = lock::heartbeat(&s, &mut l, &e2, Utc::now(), true).await.unwrap() else { panic!() };

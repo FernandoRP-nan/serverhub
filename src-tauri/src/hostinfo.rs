@@ -4,11 +4,11 @@
 use crate::models::ServerInstance;
 use crate::providers::GameProvider;
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostInfo {
     #[serde(default)]
@@ -33,38 +33,94 @@ pub struct HostInfo {
     /// El servidor ya mostró su línea de "listo" (se puede entrar).
     #[serde(default)]
     pub ready: bool,
-    /// Resultado del UPnP de ServerHub: "ok" | "failed" | "unavailable" (`None` = aún no se intentó).
+    /// Estado del router según el propio log del juego: "ok" | "failed" | "disabled" | "unknown" | "checking".
     #[serde(default)]
     pub upnp_status: Option<String>,
     /// IP externa que declara el router.
     #[serde(default)]
     pub gateway_external_ip: Option<String>,
-    /// Posible CGNAT / doble NAT: los amigos no podrán conectarse directamente.
+    /// CGNAT: la IP externa del router es privada o de operador (100.64/10).
     #[serde(default)]
     pub cgnat_suspected: bool,
+    /// Posible doble router: la IP externa del router difiere de la pública.
+    #[serde(default)]
+    pub double_router_suspected: bool,
     /// Firewall del anfitrión: "allowed" | "blocked" | "unknown".
     #[serde(default)]
     pub firewall_status: Option<String>,
+    /// Dirección del túnel de playit (`ip:puerto`) si el anfitrión conecta por túnel.
+    #[serde(default)]
+    pub tunnel_address: Option<String>,
+    #[serde(default)]
+    pub tunnel_ready: bool,
+    #[serde(default)]
+    pub tunnel_error: Option<String>,
 }
 
 pub const STEAM_HINT: &str = "También puedes invitar desde Steam: Shift+Tab → amigos → Invitar a la partida.";
 
-/// Direcciones IPv4 útiles de la red local: sin loopback, sin link-local, sin 0.0.0.0.
-pub fn lan_ipv4(addrs: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
-    let mut out: Vec<String> = addrs
-        .into_iter()
-        .filter_map(|a| match a {
-            IpAddr::V4(v) if !v.is_loopback() && !v.is_link_local() && !v.is_unspecified() && !v.is_broadcast() => Some(v.to_string()),
-            _ => None,
-        })
+/// Interfaz con su IPv4 (entrada de la selección; separada de `if_addrs` para poder probarla).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfAddr {
+    pub name: String,
+    pub ip: Ipv4Addr,
+}
+
+/// ¿Nombre de adaptador virtual (Hyper-V, WSL, Docker, VPN, VM…)?
+pub fn is_virtual_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    const PARTS: [&str; 14] = [
+        "vethernet", "hyper-v", "wsl", "docker", "br-", "veth", "virbr", "virtualbox", "vmware", "tailscale", "zerotier", "loopback",
+        "tap-", "tunnel",
+    ];
+    PARTS.iter().any(|p| n.contains(p)) || n.starts_with("tun") || n.starts_with("tap") || n.contains("wintun")
+}
+
+/// IP local de la interfaz de la ruta por defecto (no se envía ningún paquete).
+pub fn primary_ip() -> Option<Ipv4Addr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("8.8.8.8:53").ok()?;
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(v) if !v.is_unspecified() && !v.is_loopback() => Some(v),
+        _ => None,
+    }
+}
+
+fn lan_range(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 10 || (o[0] == 192 && o[1] == 168)
+}
+
+/// Elige las IPs "Misma red / casa": primero la de la ruta por defecto; luego otras físicas
+/// en 192.168/16 o 10/8. Sin virtuales ni rangos 172.16-31 (Docker / Hyper-V) salvo la primaria.
+pub fn select_lan_ips(ifaces: &[IfAddr], primary: Option<Ipv4Addr>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(p) = primary {
+        out.push(p.to_string());
+    }
+    let mut rest: Vec<String> = ifaces
+        .iter()
+        .filter(|i| !i.ip.is_loopback() && !i.ip.is_link_local() && !i.ip.is_unspecified())
+        .filter(|i| !is_virtual_name(&i.name) && lan_range(i.ip) && Some(i.ip) != primary)
+        .map(|i| i.ip.to_string())
         .collect();
-    out.sort();
-    out.dedup();
+    rest.sort();
+    rest.dedup();
+    out.extend(rest);
     out
 }
 
 pub fn local_lan_ips() -> Vec<String> {
-    lan_ipv4(if_addrs::get_if_addrs().unwrap_or_default().into_iter().filter(|i| !i.is_loopback()).map(|i| i.ip()))
+    let ifaces: Vec<IfAddr> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| !i.is_loopback())
+        .filter_map(|i| match i.ip() {
+            IpAddr::V4(v) => Some(IfAddr { name: i.name, ip: v }),
+            _ => None,
+        })
+        .collect();
+    select_lan_ips(&ifaces, primary_ip())
 }
 
 static IP_CACHE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -93,7 +149,8 @@ pub async fn public_ip() -> Option<String> {
 /// Compone la información de conexión (`None` si el juego no la ofrece).
 pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &str, with_public_ip: bool, ready: bool) -> Option<HostInfo> {
     let c = p.connection_info(inst)?;
-    let public_ip = if with_public_ip { public_ip().await } else { None };
+    let tunnel = crate::tunnel::host_view(&inst.id);
+    let public_ip = if with_public_ip && tunnel.is_none() { public_ip().await } else { None };
     let up = crate::netdiag::get(&inst.id);
     Some(HostInfo {
         host_name: host_name.to_string(),
@@ -106,10 +163,14 @@ pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &st
         upnp_enabled: c.upnp,
         steam_hint: STEAM_HINT.to_string(),
         ready,
-        upnp_status: up.as_ref().map(|u| u.status.clone()),
+        upnp_status: Some(crate::netdiag::effective_router_status(&inst.id, c.upnp)),
         gateway_external_ip: up.as_ref().and_then(|u| u.gateway_external_ip.clone()),
         firewall_status: up.as_ref().and_then(|u| u.firewall.clone()),
+        double_router_suspected: up.as_ref().map(|u| u.double_router_suspected).unwrap_or(false),
         cgnat_suspected: up.map(|u| u.cgnat_suspected).unwrap_or(false),
+        tunnel_ready: tunnel.as_ref().map(|t| t.1).unwrap_or(false),
+        tunnel_error: tunnel.as_ref().and_then(|t| t.2.clone()),
+        tunnel_address: tunnel.map(|t| t.0),
     })
 }
 
@@ -117,13 +178,30 @@ pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &st
 mod tests {
     use super::*;
 
+    fn ifa(n: &str, ip: &str) -> IfAddr {
+        IfAddr { name: n.into(), ip: ip.parse().unwrap() }
+    }
+
     #[test]
-    fn lan_filter_drops_loopback_and_linklocal() {
-        let ips: Vec<IpAddr> = ["127.0.0.1", "192.168.1.20", "169.254.3.4", "10.0.0.5", "0.0.0.0", "::1", "fe80::1", "192.168.1.20"]
-            .iter()
-            .map(|s| s.parse().unwrap())
-            .collect();
-        assert_eq!(lan_ipv4(ips), vec!["10.0.0.5", "192.168.1.20"]);
+    fn selects_default_route_ip_and_drops_virtual() {
+        let l = [
+            ifa("vEthernet (WSL)", "172.27.240.1"),
+            ifa("Ethernet", "192.168.1.20"),
+            ifa("docker0", "172.17.0.1"),
+            ifa("VMware Network Adapter VMnet8", "192.168.56.1"),
+            ifa("Wi-Fi", "10.0.0.7"),
+            ifa("lo", "127.0.0.1"),
+            ifa("Ethernet 2", "169.254.3.4"),
+            ifa("Ethernet 3", "172.20.0.5"),
+        ];
+        assert_eq!(select_lan_ips(&l, Some("192.168.1.20".parse().unwrap())), vec!["192.168.1.20", "10.0.0.7"]);
+        // Sin ruta por defecto: solo físicas en rangos domésticos.
+        assert_eq!(select_lan_ips(&l, None), vec!["10.0.0.7", "192.168.1.20"]);
+        // La primaria se muestra aunque esté en 172.x.
+        assert_eq!(select_lan_ips(&[ifa("eth0", "172.20.0.5")], Some("172.20.0.5".parse().unwrap())), vec!["172.20.0.5"]);
+        assert!(is_virtual_name("veth1234") && is_virtual_name("br-abcd") && is_virtual_name("virbr0") && is_virtual_name("tun0"));
+        assert!(is_virtual_name("Tailscale") && is_virtual_name("ZeroTier One") && is_virtual_name("VirtualBox Host-Only"));
+        assert!(!is_virtual_name("Ethernet") && !is_virtual_name("wlp3s0") && !is_virtual_name("enp5s0"));
     }
 
     #[test]

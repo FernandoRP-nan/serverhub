@@ -19,6 +19,19 @@ fn st(key: &str, label: &str, kind: SettingKind, help: &str) -> SettingDef {
     }
 }
 
+/// Ejecutable de Java incluido en la instalación del servidor.
+pub fn java_path(install: &Path) -> PathBuf {
+    install.join("jre64").join("bin").join(if cfg!(windows) { "java.exe" } else { "java" })
+}
+
+/// Quita `-statistic <n>` (opción desconocida en 42.23) de una lista de argumentos.
+pub fn strip_statistic(args: &mut Vec<String>) {
+    while let Some(i) = args.iter().position(|a| a == "-statistic") {
+        let end = if args.get(i + 1).is_some_and(|v| !v.starts_with('-')) { i + 2 } else { i + 1 };
+        args.drain(i..end);
+    }
+}
+
 impl Zomboid {
     fn ini_path(inst: &ServerInstance) -> PathBuf {
         inst.data_dir
@@ -70,60 +83,43 @@ impl GameProvider for Zomboid {
         ]
     }
 
-    fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> LaunchSpec {
+    fn program_path(&self, install: &Installation) -> String {
+        java_path(&install.path).display().to_string()
+    }
+
+    /// Siempre lanzamiento directo de Java: el script oficial reenvía solo %1 %2 y perdería
+    /// `-adminpassword` y `-cachedir`. Si falta Java es un error (nunca se cae a otro modo).
+    fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> Result<LaunchSpec, String> {
         let total = crate::memory::total_bytes();
         let gb = crate::memory::effective_gb(inst.memory_gb, total);
-        let java = install.path.join("jre64").join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
-        if !inst.use_official_script && java.is_file() {
-            let windows = cfg!(windows);
-            let mut warns: Vec<String> = Vec::new();
-            let parsed = if windows {
-                fs::read_to_string(install.path.join("StartServer64.bat")).ok().and_then(|b| parse_bat_in(&b, &install.path, &mut warns))
-            } else {
-                fs::read_to_string(install.path.join("ProjectZomboid64.json")).ok().and_then(|j| parse_json(&j))
-            };
-            if parsed.is_none() {
-                warns.push("no se pudo leer la línea de Java del script oficial; se usan los argumentos por defecto".into());
-            }
-            let spec = finalize_spec(parsed.unwrap_or_else(|| default_java_spec(windows)), &install.path, windows, &mut warns);
-            let ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
-            let pre = std::env::var("LD_PRELOAD").unwrap_or_default();
-            let mut l = build_direct(inst, &install.path, cfg!(windows), &spec, gb, &ld, &pre, self.default_data_dir() != inst.data_dir);
-            l.notes.extend(warns.iter().map(|w| format!("[ServerHub] Aviso: {w}.")));
-            l.notes.push(format!("[ServerHub] Memoria: {gb} GB de {} GB", crate::memory::total_gb(total)));
-            l.notes.push(format!("[ServerHub] Comando: {}", format_command(&l)));
-            if crate::memory::over_limit(gb, total) {
-                l.notes.push("[ServerHub] Aviso: es más del 75 % de la RAM del equipo; puede fallar al arrancar.".into());
-            }
-            return l;
+        let java = java_path(&install.path);
+        if !java.is_file() {
+            return Err(format!(
+                "No se encontró Java en la instalación ({}). Usa «Reparar instalación» en la pestaña Versión.",
+                java.display()
+            ));
         }
-        let mut args: Vec<String> = Vec::new();
-        let program;
-        if cfg!(windows) {
-            program = "cmd";
-            args.extend(["/C".to_string(), "StartServer64.bat".to_string()]);
+        let windows = cfg!(windows);
+        let mut warns: Vec<String> = Vec::new();
+        let parsed = if windows {
+            fs::read_to_string(install.path.join("StartServer64.bat")).ok().and_then(|b| parse_bat_in(&b, &install.path, &mut warns))
         } else {
-            program = "bash";
-            args.push("start-server.sh".to_string());
+            fs::read_to_string(install.path.join("ProjectZomboid64.json")).ok().and_then(|j| parse_json(&j))
+        };
+        if parsed.is_none() {
+            warns.push("no se pudo leer la línea de Java del script oficial; se usan los argumentos por defecto".into());
         }
-        args.extend([
-            "-servername".to_string(),
-            inst.server_name.clone(),
-            "-adminpassword".into(),
-            inst.admin_password.clone(),
-        ]);
-        if inst.data_dir != self.default_data_dir() {
-            args.push(format!("-cachedir={}", inst.data_dir.display()));
+        let spec = finalize_spec(parsed.unwrap_or_else(|| default_java_spec(windows)), &install.path, windows, &mut warns);
+        let ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        let pre = std::env::var("LD_PRELOAD").unwrap_or_default();
+        let mut l = build_direct(inst, &install.path, windows, &spec, gb, &ld, &pre, self.default_data_dir() != inst.data_dir);
+        l.notes.extend(warns.iter().map(|w| format!("[ServerHub] Aviso: {w}.")));
+        l.notes.push(format!("[ServerHub] Memoria: {gb} GB de {} GB", crate::memory::total_gb(total)));
+        l.notes.push(format!("[ServerHub] Comando: {}", format_command(&l)));
+        if crate::memory::over_limit(gb, total) {
+            l.notes.push("[ServerHub] Aviso: es más del 75 % de la RAM del equipo; puede fallar al arrancar.".into());
         }
-        args.extend(inst.extra_args.iter().cloned());
-        let why = if inst.use_official_script { "por tu ajuste" } else { "no se encontró Java en la instalación" };
-        LaunchSpec {
-            program: program.into(),
-            args,
-            cwd: install.path.clone(),
-            env: vec![],
-            notes: vec![format!("[ServerHub] Usando el script oficial ({why}); la memoria la decide el propio script.")],
-        }
+        Ok(l)
     }
 
     fn graceful_stop_commands(&self) -> Vec<String> {
@@ -482,6 +478,7 @@ pub fn parse_bat_in(bat: &str, install: &Path, warns: &mut Vec<String>) -> Optio
             }
         }
     }
+    strip_statistic(&mut expanded);
     let mut vm_args = Vec::new();
     let mut classpath = String::new();
     let mut main_class = String::new();
@@ -585,12 +582,13 @@ pub fn build_direct(
         inst.extra_args.iter().filter(|a| !is_mem_arg(a)).partition(|a| a.starts_with("-X") || a.starts_with("-D"));
     args.extend(jvm_extra.into_iter().cloned());
     args.extend(["-cp".to_string(), spec.classpath.clone(), spec.main_class.clone()]);
-    args.extend(["-statistic".to_string(), "0".to_string()]);
     args.extend(["-servername".to_string(), inst.server_name.clone(), "-adminpassword".to_string(), inst.admin_password.clone()]);
     if custom_cache_dir {
         args.push(format!("-cachedir={}", inst.data_dir.display()));
     }
-    args.extend(game_extra.into_iter().cloned());
+    let mut game_extra: Vec<String> = game_extra.into_iter().cloned().collect();
+    strip_statistic(&mut game_extra);
+    args.extend(game_extra);
     let mut env = vec![];
     if !windows {
         let i = install.display();
@@ -626,7 +624,6 @@ mod tests {
             auto_update_on_start: false,
             extra_args: vec![],
             memory_gb: None,
-            use_official_script: false,
             created_at: Utc::now(),
             shared: None,
         }
@@ -686,7 +683,7 @@ mod tests {
             assert!(l.args.iter().position(|a| a == "-Dfoo=1").unwrap() < main);
             assert!(l.args.iter().position(|a| a == "-debug").unwrap() > main);
             assert!(l.args.windows(2).any(|w| w == ["-servername", "srv"]));
-            assert!(l.args.contains(&"-statistic".to_string()));
+            assert!(!l.args.contains(&"-statistic".to_string()));
             assert!(l.args.iter().any(|a| a.starts_with("-cachedir=")));
             assert!(l.program.ends_with(if windows { "java.exe" } else { "java" }));
             assert_eq!(l.env.is_empty(), windows);
@@ -727,7 +724,7 @@ mod tests {
         assert_eq!(cp_of(&l), "java/;java/projectzomboid.jar");
         assert_eq!(count(&l.args, "-Xmx"), 1);
         assert!(!l.args.iter().any(|a| a.contains('%')));
-        assert!(l.args.windows(2).any(|p| p == ["-statistic", "0"]));
+        assert!(!l.args.contains(&"-statistic".to_string()));
     }
 
     #[test]
@@ -781,6 +778,46 @@ mod tests {
         // Linux: ProjectZomboid64.json válido se conserva
         let j = parse_json(JSON).unwrap();
         assert_eq!(finalize_spec(j, ok.path(), false, &mut vec![]).classpath, "java/.:java/projectzomboid.jar");
+    }
+
+    #[test]
+    fn launch_resolved_after_install_and_fails_without_java() {
+        let t = tempfile::tempdir().unwrap();
+        let ins = Installation {
+            id: "i".into(),
+            provider: "zomboid".into(),
+            app_id: 380870,
+            branch: "public".into(),
+            path: t.path().to_path_buf(),
+            buildid: None,
+            managed: true,
+        };
+        let i = inst(t.path(), "srv");
+        // Antes de actualizar no hay Java: error claro, sin caer al script oficial.
+        let e = Zomboid.build_launch(&i, &ins).unwrap_err();
+        assert!(e.contains("No se encontró Java"), "{e}");
+        // Tras "instalar", la misma llamada ya lo resuelve.
+        let j = java_path(t.path());
+        fs::create_dir_all(j.parent().unwrap()).unwrap();
+        fs::write(&j, "x").unwrap();
+        let l = Zomboid.build_launch(&i, &ins).unwrap();
+        assert_eq!(l.program, j.display().to_string());
+        assert!(!l.args.contains(&"-statistic".to_string()));
+        assert!(l.args.windows(2).any(|w| w == ["-adminpassword", "pw"]));
+        assert!(!l.notes.iter().any(|n| n.contains("script oficial)")));
+    }
+
+    #[test]
+    fn statistic_is_stripped() {
+        let mut v: Vec<String> = ["-a", "-statistic", "0", "-b"].iter().map(|s| s.to_string()).collect();
+        strip_statistic(&mut v);
+        assert_eq!(v, ["-a", "-b"]);
+        let bat = "java.exe -cp java/;java/projectzomboid.jar zombie.network.GameServer -statistic 0 %1\r\n";
+        assert!(parse_bat(bat).unwrap().vm_args.iter().all(|a| a != "-statistic"));
+        let mut i = inst(Path::new("/d"), "srv");
+        i.extra_args = vec!["-statistic".into(), "5".into()];
+        let l = build_direct(&i, Path::new("/inst"), true, &default_java_spec(true), 4, "", "", false);
+        assert!(!l.args.contains(&"-statistic".to_string()) && !l.args.contains(&"5".to_string()));
     }
 
     #[test]
@@ -867,5 +904,17 @@ mod tests {
         assert_eq!(v["PVP"], "false");
         assert_eq!(v["DefaultPort"], "16261");
         assert_eq!(v["Mods"], "");
+    }
+
+    #[test]
+    fn tunnel_ports_are_written_to_the_ini() {
+        let t = tempfile::tempdir().unwrap();
+        let i = inst(t.path(), "s");
+        let z = Zomboid;
+        z.create_data(&i, &z.allocate_ports(&HashSet::new())).unwrap();
+        let m = HashMap::from([("DefaultPort".to_string(), "10233".to_string()), ("UDPPort".to_string(), "10234".to_string())]);
+        write_settings(&z, &i, &m).unwrap();
+        let c = z.connection_info(&i).unwrap();
+        assert_eq!((c.port, c.udp_port), (10233, 10234));
     }
 }

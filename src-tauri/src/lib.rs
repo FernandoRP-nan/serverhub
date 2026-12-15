@@ -15,6 +15,7 @@ mod providers;
 mod sharing;
 mod steam;
 mod store;
+mod tunnel;
 mod util;
 mod vdf;
 
@@ -53,6 +54,7 @@ pub fn run() {
                 registry: providers::Registry::new(),
                 sync: sharing::SyncManager::new(app.handle().clone()),
                 cloud: cloud::CloudManager::new(app.handle().clone()),
+                tunnel: tunnel::TunnelManager::new(app.handle().clone()),
             });
 
             let known: Vec<String> = app
@@ -201,12 +203,18 @@ pub fn run() {
             netprobe::probe_connection,
             cloud::cloud_check_now,
             cloud::cloud_set_auto_pull,
+            tunnel::tunnel_status,
+            tunnel::tunnel_pair,
+            tunnel::tunnel_cancel_pair,
+            tunnel::tunnel_unlink,
+            tunnel::tunnel_set_mode,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Syncthing se cierra con la aplicación (no mientras esté en la bandeja).
+                app.state::<AppState>().tunnel.shutdown_all();
                 let sync = app.state::<AppState>().sync.clone();
                 tauri::async_runtime::block_on(async move {
                     sync.finalize_pending().await;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { run, toast, isActive } from "../lib/store.svelte";
+  import { run, toast, isActive, cloudStatus } from "../lib/store.svelte";
   import type { FirewallStatus, HostInfo, InstanceInfo, ProbeResult } from "../lib/types";
 
   /** `host`: lo calcula este PC; `guest`: lo publicó quien hospeda. */
@@ -15,6 +15,12 @@
   const info = $derived(mode === "guest" ? given : local);
   const active = $derived(isActive(inst.status));
   const ip = $derived(info?.publicIp ?? null);
+  // Conexión por túnel de playit: dirección fija del grupo (también cuando nadie aloja).
+  const tv = $derived(cloudStatus(inst.id)?.tunnel ?? null);
+  const tunnelAddr = $derived(info?.tunnelAddress ?? (mode === "host" && tv?.useTunnel ? `${tv.host}:${tv.port}` : null));
+  const tunnelMode = $derived(!!tunnelAddr);
+  const tHost = $derived(tunnelAddr ? tunnelAddr.slice(0, tunnelAddr.lastIndexOf(":")) : "");
+  const tPort = $derived(tunnelAddr ? Number(tunnelAddr.slice(tunnelAddr.lastIndexOf(":") + 1)) : 0);
 
   let fw = $state<FirewallStatus | null>(null);
   let fwBusy = $state(false);
@@ -59,13 +65,15 @@
     if (!info) return;
     probing = true;
     probe = null;
-    probe = (await run(() => api.probeConnection(info.publicIp, null, info.udpPort))) ?? null;
+    probe = (await run(() => tunnelMode ? api.probeConnection(tHost, null, tPort) : api.probeConnection(info.publicIp, null, info.udpPort))) ?? null;
     probing = false;
   };
+  const routerFailed = $derived(info?.upnpStatus === "failed" || info?.upnpStatus === "disabled");
   const hostHint = $derived(
     info?.cgnatSuspected ? "El proveedor del anfitrión usa CGNAT: no podréis conectar directamente."
-    : info?.upnpStatus === "failed" || info?.upnpStatus === "unavailable" ? "Su router no abre puertos solo (UPnP): debe redirigir los puertos UDP."
-    : "El anfitrión debe permitir Java en su Firewall y revisar UPnP / los puertos del router.");
+    : info?.doubleRouterSuspected ? "Puede que el anfitrión tenga doble router. Prueba «Usar relé de Steam»."
+    : routerFailed ? "El router del anfitrión no abrió los puertos: debe redirigir los puertos UDP."
+    : "Prueba «Usar relé de Steam»; si sigue sin conectar, el anfitrión debe revisar su Firewall.");
   const enableUpnp = async () => {
     if ((await run(() => api.setSettings(inst.id, { UPnP: "true" }), "UPnP activado")) !== undefined) await load();
   };
@@ -79,7 +87,7 @@
       {#if compact}<button class="ghost" onclick={() => (open = !open)}>{open ? "Ocultar" : "Cómo unirse"}</button>{/if}
     </div>
 
-    {#if mode === "host" && active}
+    {#if mode === "host" && active && !tunnelMode}
       <div class="diag">
         <div class="small dim">Diagnóstico</div>
         {#if fw && fw.kind !== "none"}
@@ -101,21 +109,26 @@
         {/if}
         {#if !info.upnpStatus || info.upnpStatus === "checking"}
           <p class="small dim"><span class="spin"></span> Comprobando router…</p>
-        {:else if info.cgnatSuspected}
-          <div class="notice bad small">Tu proveedor usa CGNAT: tus amigos no podrán conectarse directamente.</div>
         {:else if info.upnpStatus === "ok"}
-          <p class="small okt">Router: puertos abiertos automáticamente ✓</p>
+          <p class="small okt">Router: el juego abrió los puertos ✓</p>
+        {:else if info.upnpStatus === "disabled"}
+          <div class="notice small">UPnP está desactivado: abre a mano los puertos UDP {info.port}-{info.udpPort} en el router{info.lanIps[0] ? ` hacia ${info.lanIps[0]}` : ""}.</div>
         {:else}
-          <div class="notice small">Tu router no permite abrir puertos automáticamente (UPnP desactivado o sin respuesta): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
+          <div class="notice small">El router no confirmó la apertura de puertos (UPnP): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
+        {/if}
+        {#if info.cgnatSuspected}
+          <div class="notice bad small">Tu proveedor usa CGNAT (el router declara {info.gatewayExternalIp}): tus amigos no podrán conectarse directamente.</div>
+        {:else if info.doubleRouterSuspected}
+          <div class="notice small">Doble router posible: tu router declara {info.gatewayExternalIp}, distinta de tu IP pública.</div>
         {/if}
         <div><button class="ghost" onclick={recheck}>Volver a comprobar</button></div>
       </div>
     {/if}
-    {#if mode === "guest" && info.firewallStatus}
+    {#if mode === "guest" && info.firewallStatus && !tunnelMode}
       <p class="small dim">Firewall del anfitrión: {fwText[info.firewallStatus]}</p>
     {/if}
 
-    {#if mode === "host" && info.upnpEnabled === false}
+    {#if mode === "host" && info.upnpEnabled === false && !tunnelMode}
       <div class="notice small">
         UPnP está desactivado: tus amigos de fuera de tu red quizá no puedan entrar si no abres los puertos en el router.
         <button onclick={enableUpnp} disabled={active} title={active ? "Detén el servidor para activarlo" : ""}>Activar UPnP</button>
@@ -123,7 +136,12 @@
       </div>
     {/if}
 
-    {#if ip}
+    {#if tunnelMode}
+      <div class="row"><span class="dim">Dirección del grupo</span><b class="mono big">{tunnelAddr}</b>
+        <button class="ghost" onclick={() => copy(tunnelAddr ?? "")}>Copiar</button></div>
+      {#if info.tunnelError}<div class="notice bad small">Túnel: {info.tunnelError}</div>
+      {:else if mode === "host" && active && !info.tunnelReady}<p class="dim small"><span class="spin"></span> Conectando el túnel…</p>{/if}
+    {:else if ip}
       <div class="row"><span class="dim">IP pública</span><b class="mono">{ip}:{info.port}</b>
         <button class="ghost" onclick={() => copy(`${ip}:${info.port}`)}>Copiar</button></div>
     {:else if mode === "host" && !active}
@@ -132,7 +150,7 @@
       <p class="dim small">No se pudo averiguar la IP pública; pídesela a quien hospeda.</p>
     {/if}
     {#if open || !compact}
-      {#each info.lanIps as l}
+      {#each tunnelMode ? [] : info.lanIps as l}
         <div class="row"><span class="dim">Misma red / casa</span><b class="mono">{l}:{info.port}</b>
           <button class="ghost" onclick={() => copy(`${l}:${info.port}`)}>Copiar</button></div>
       {/each}
@@ -144,14 +162,21 @@
       {:else}
         <div class="row"><span class="dim">Contraseña del servidor</span><span>sin contraseña</span></div>
       {/if}
+      {#if tunnelMode}
+        <ol class="small steps">
+          <li>En Project Zomboid: <b>Unirse</b> → añadir servidor → IP <b class="mono">{tHost}</b>, puerto <b class="mono">{tPort}</b>{info.serverPasswordRequired ? ", la contraseña del servidor" : ""}, y tu usuario y contraseña de cuenta.</li>
+          <li><b>DESMARCA «Usar relé de Steam»</b> (con el túnel se entra por la IP, no por Steam).</li>
+        </ol>
+      {:else}
       <ol class="small steps">
         <li>En Project Zomboid: <b>Unirse</b> → añadir servidor (Favoritos / Internet).</li>
         <li>Pon la IP {ip ?? "del anfitrión"}, puerto <b class="mono">{info.port}</b>{info.serverPasswordRequired ? ", la contraseña del servidor" : ""}, y tu usuario y contraseña de cuenta del servidor.</li>
-        <li>Si no conecta: el anfitrión debe tener abiertos en el router los puertos UDP <b class="mono">{info.port}</b> y <b class="mono">{info.udpPort}</b> (o UPnP activado). {info.steamHint}</li>
+        <li>Si no conecta: marca «Usar relé de Steam».{#if routerFailed} El anfitrión debe abrir los puertos UDP <b class="mono">{info.port}</b> y <b class="mono">{info.udpPort}</b> en su router.{/if} {info.steamHint}</li>
       </ol>
+      {/if}
       {#if mode === "guest"}
         <div class="row">
-          <button onclick={runProbe} disabled={probing || !ip}>{probing ? "Probando…" : "Probar conexión"}</button>
+          <button onclick={runProbe} disabled={probing || !(ip || tunnelMode)}>{probing ? "Probando…" : "Probar conexión"}</button>
           {#if probe?.public?.ok}
             <span class="okt small">El servidor responde ✓ ({probe.public.rttMs} ms)</span>
           {:else if probe}
@@ -170,6 +195,7 @@
   p { margin: 0; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .row .dim { min-width: 150px; }
+  .big { font-size: 14px; }
   .steps { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--dim); }
   .diag { display: grid; gap: 6px; }
   .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line-2); border-top-color: var(--dim); border-radius: 50%; animation: sp 0.8s linear infinite; vertical-align: -1px; }

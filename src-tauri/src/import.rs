@@ -74,7 +74,6 @@ pub fn import_server1(home: &Path, cfg: &mut Config) -> Result<bool, String> {
         auto_update_on_start: true,
         extra_args: vec![],
         memory_gb: None,
-        use_official_script: false,
         created_at: chrono::Utc::now(),
         shared: None,
     });

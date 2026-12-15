@@ -92,12 +92,19 @@ pub fn is_pause_prompt(text: &str) -> bool {
     text.contains("Presione una tecla") || text.contains("Press any key to continue")
 }
 
+/// Preguntas de contraseña de administrador que hace el servidor cuando no recibe `-adminpassword`
+/// (la inicial y su confirmación): hay que contestarlas por stdin o se queda esperando para siempre.
+pub fn is_admin_prompt(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("enter new administrator password") || t.contains("confirm the password") || t.contains("confirm password")
+}
+
 /// Motivo (en español) para una línea fatal. `total_gb` = RAM del equipo.
 pub fn fatal_reason(line: &str, total_gb: u32) -> String {
     if HEAP_PATTERNS.iter().any(|p| line.contains(p)) {
         format!("No hay suficiente RAM: baja la memoria del servidor en Ajustes (tienes {total_gb} GB).")
     } else if CLASS_PATTERNS.iter().any(|p| line.contains(p)) {
-        "No se pudo iniciar Java con la instalación actual. Prueba 'Reparar instalación' o activa 'Usar el script oficial' en Esta PC.".to_string()
+        "No se pudo iniciar Java con la instalación actual. Prueba 'Reparar instalación' en la pestaña Versión.".to_string()
     } else {
         format!("El servidor cayó por un error fatal: {}", line.trim())
     }
@@ -142,6 +149,8 @@ struct Entry {
     last_output: Option<std::time::Instant>,
     /// Motivo fijado por ServerHub al matar el proceso (vigilante de arranque).
     kill_reason: Option<String>,
+    /// Veces que se contestó una pregunta de contraseña de admin (tope contra bucles).
+    admin_answers: u32,
 }
 
 impl Entry {
@@ -161,6 +170,7 @@ impl Entry {
             reached_running: false,
             last_output: None,
             kill_reason: None,
+            admin_answers: 0,
         }
     }
 }
@@ -168,7 +178,10 @@ impl Entry {
 /// Todo lo necesario para arrancar, ya resuelto (sin referencias al proveedor).
 pub struct StartPlan {
     pub id: String,
-    pub spec: LaunchSpec,
+    /// Resuelve el lanzamiento (Java, argumentos). Se llama DESPUÉS de actualizar, nunca antes.
+    pub launch: Box<dyn Fn() -> Result<LaunchSpec, String> + Send + Sync>,
+    /// Contraseña de administrador con la que se contestan las preguntas del servidor.
+    pub admin_password: String,
     pub ready_pattern: Option<String>,
     pub stop_commands: Vec<String>,
     pub fatal_patterns: Vec<String>,
@@ -260,6 +273,7 @@ impl ProcessManager {
     }
 
     fn push_log(&self, id: &str, line: &str) {
+        crate::netdiag::observe_log(id, line);
         self.with(id, |e| {
             if e.logs.len() >= MAX_LOG_LINES {
                 e.logs.pop_front();
@@ -424,6 +438,7 @@ impl ProcessManager {
             e.reached_running = false;
             e.last_output = None;
             e.kill_reason = None;
+            e.admin_answers = 0;
         }
         self.stop_cmds
             .lock()
@@ -464,21 +479,29 @@ impl ProcessManager {
             }
             self.set_status(&id, ServerStatus::Starting);
         }
-        if !plan.spec.cwd.is_dir() {
+        let spec = match (plan.launch)() {
+            Ok(s) => s,
+            Err(e) => {
+                self.fail(&id, ServerStatus::Crashed, e);
+                return;
+            }
+        };
+        if !spec.cwd.is_dir() {
             self.fail(
                 &id,
                 ServerStatus::Crashed,
-                format!("La carpeta de instalación no existe: {}", plan.spec.cwd.display()),
+                format!("La carpeta de instalación no existe: {}", spec.cwd.display()),
             );
             return;
         }
-        for n in &plan.spec.notes {
+        crate::netdiag::reset_upnp_log(&id);
+        for n in &spec.notes {
             self.push_log(&id, n);
         }
-        let mut cmd = Command::new(&plan.spec.program);
-        cmd.args(&plan.spec.args)
-            .current_dir(&plan.spec.cwd)
-            .envs(plan.spec.env.iter().cloned())
+        let mut cmd = Command::new(&spec.program);
+        cmd.args(&spec.args)
+            .current_dir(&spec.cwd)
+            .envs(spec.env.iter().cloned())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -527,8 +550,9 @@ impl ProcessManager {
             let id2 = id.clone();
             let pat = plan.ready_pattern.clone();
             let fatal = plan.fatal_patterns.clone();
+            let admin = plan.admin_password.clone();
             readers.push(tauri::async_runtime::spawn(async move {
-                me.pump(&id2, r, pat.as_deref(), &fatal).await
+                me.pump(&id2, r, pat.as_deref(), &fatal, &admin).await
             }));
         }
         let code = child.wait().await.ok().and_then(|s| s.code());
@@ -561,6 +585,7 @@ impl ProcessManager {
         mut r: Box<dyn tokio::io::AsyncRead + Unpin + Send>,
         ready: Option<&str>,
         fatal: &[String],
+        admin: &str,
     ) {
         let mut buf = [0u8; 8192];
         let mut pending: Vec<u8> = Vec::new();
@@ -571,24 +596,27 @@ impl ProcessManager {
             };
             for &b in &buf[..n] {
                 if b == b'\n' {
-                    self.emit_line(id, &pending, ready, fatal);
+                    self.emit_line(id, &pending, ready, fatal, admin);
                     pending.clear();
                 } else {
                     pending.push(b);
                 }
             }
             // "Presione una tecla…" llega sin salto de línea: se atiende en cuanto aparece.
-            if !pending.is_empty() && is_pause_prompt(&String::from_utf8_lossy(&pending)) {
-                self.emit_line(id, &pending, ready, fatal);
+            if !pending.is_empty() && {
+                let t = String::from_utf8_lossy(&pending);
+                is_pause_prompt(&t) || is_admin_prompt(&t)
+            } {
+                self.emit_line(id, &pending, ready, fatal, admin);
                 pending.clear();
             }
         }
         if !pending.is_empty() {
-            self.emit_line(id, &pending, ready, fatal);
+            self.emit_line(id, &pending, ready, fatal, admin);
         }
     }
 
-    fn emit_line(&self, id: &str, bytes: &[u8], ready: Option<&str>, fatal: &[String]) {
+    fn emit_line(&self, id: &str, bytes: &[u8], ready: Option<&str>, fatal: &[String], admin: &str) {
         let line = String::from_utf8_lossy(bytes);
         let line = line.trim_end_matches('\r');
         self.with(id, |e| e.last_output = Some(std::time::Instant::now()));
@@ -605,6 +633,26 @@ impl ProcessManager {
                     let _ = g.flush().await;
                 }
             });
+        }
+        if is_admin_prompt(line) && !admin.is_empty() {
+            let n = self.with(id, |e| {
+                e.admin_answers += 1;
+                e.admin_answers
+            });
+            if n <= 4 {
+                self.push_log(id, "[ServerHub] Respondiendo la contraseña de admin…");
+                let me = self.clone();
+                let id = id.to_string();
+                let pw = format!("{admin}\n");
+                tauri::async_runtime::spawn(async move {
+                    let stdin = me.with(&id, |e| e.stdin.clone());
+                    if let Some(s) = stdin {
+                        let mut g = s.lock().await;
+                        let _ = g.write_all(pw.as_bytes()).await;
+                        let _ = g.flush().await;
+                    }
+                });
+            }
         }
         if let Some(p) = ready {
             if line.contains(p) && self.status(id) == ServerStatus::Starting {
@@ -886,6 +934,14 @@ mod tests {
         assert!(fatal_reason("Server Terminated.", 12).starts_with("El servidor cayó por un error fatal"));
         assert!(is_pause_prompt("Presione una tecla para continuar . . ."));
         assert!(!is_pause_prompt("SERVER STARTED"));
+    }
+
+    #[test]
+    fn admin_prompt_detection() {
+        assert!(is_admin_prompt("LOG  : General  f:0, t:1> Enter new administrator password: "));
+        assert!(is_admin_prompt("Confirm the password:"));
+        assert!(!is_admin_prompt("Command line admin password: null"));
+        assert!(!is_admin_prompt("User 'admin' not found, creating it"));
     }
 
     #[test]

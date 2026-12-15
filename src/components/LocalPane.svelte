@@ -13,8 +13,6 @@
   let extra = $state(inst.extraArgsText);
   // svelte-ignore state_referenced_locally
   let mem = $state(inst.memoryGb ?? 0);
-  // svelte-ignore state_referenced_locally
-  let official = $state(inst.useOfficialScript ?? false);
   let showAdmin = $state(false);
 
   const memOptions = $derived(Array.from({ length: Math.max(1, Math.min(inst.totalRamGb, 64)) }, (_, i) => i + 1));
@@ -24,7 +22,7 @@
 
   $effect(() => {
     count =
-      +(mem !== (inst.memoryGb ?? 0)) + +(official !== (inst.useOfficialScript ?? false)) +
+      +(mem !== (inst.memoryGb ?? 0)) +
       +(adminPw !== inst.adminPassword) + +(autoUpd !== inst.autoUpdateOnStart) + +(extra.trim() !== inst.extraArgsText);
   });
 
@@ -37,7 +35,7 @@
 
   export function revert() {
     adminPw = inst.adminPassword; autoUpd = inst.autoUpdateOnStart; extra = inst.extraArgsText;
-    mem = inst.memoryGb ?? 0; official = inst.useOfficialScript ?? false;
+    mem = inst.memoryGb ?? 0;
   }
 
   export async function save(): Promise<boolean> {
@@ -45,7 +43,7 @@
     const args = await run(() => api.parseArgs(extra));
     if (!args) return false;
     const ok = await run(() => api.updateInstanceSettings(inst.id,
-      { adminPassword: adminPw, autoUpdateOnStart: autoUpd, extraArgs: args, memoryGb: mem, useOfficialScript: official }));
+      { adminPassword: adminPw, autoUpdateOnStart: autoUpd, extraArgs: args, memoryGb: mem }));
     if (ok === undefined) return false;
     await refreshOne(inst.id);
     return true;
@@ -80,19 +78,11 @@
     <div class="r">
       <div class="l">Memoria del servidor<div class="sub">de {inst.totalRamGb} GB</div></div>
       <div class="c">
-        <select disabled={locked || official} bind:value={mem}>
+        <select disabled={locked} bind:value={mem}>
           <option value={0}>Automático ({inst.autoMemoryGb} GB)</option>
           {#each memOptions as n}<option value={n}>{n} GB</option>{/each}
         </select>
-        {#if official}<div class="hint">Con el script oficial la memoria la fija el propio script.</div>
-        {:else if memTooHigh}<div class="weak">Es más del 75 % de la RAM: el servidor podría no arrancar.</div>{/if}
-      </div>
-    </div>
-
-    <div class="r">
-      <div class="l">Usar el script oficial<div class="sub">Avanzado: solo si el arranque directo da problemas</div></div>
-      <div class="c">
-        <label class="sw"><input type="checkbox" disabled={locked} bind:checked={official} /><i></i></label>
+        {#if memTooHigh}<div class="weak">Es más del 75 % de la RAM: el servidor podría no arrancar.</div>{/if}
       </div>
     </div>
 

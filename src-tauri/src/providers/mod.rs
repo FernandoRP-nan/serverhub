@@ -92,7 +92,10 @@ pub trait GameProvider: Send + Sync {
     fn display_name(&self) -> &'static str;
     fn steam_app_id(&self) -> Option<u32>;
     fn known_branches(&self) -> Vec<BranchInfo>;
-    fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> LaunchSpec;
+    /// Programa que lanza el servidor (para reglas de firewall), exista ya o no.
+    fn program_path(&self, install: &Installation) -> String;
+    /// Resuelve el lanzamiento con lo que hay en disco AHORA (llamar tras actualizar, nunca antes).
+    fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> Result<LaunchSpec, String>;
     /// Comandos escritos en stdin para una parada limpia (en orden).
     fn graceful_stop_commands(&self) -> Vec<String>;
     /// Fichero de log del juego que se sigue si el servidor se recupera sin stdin.

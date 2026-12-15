@@ -8,7 +8,8 @@ export type Dialog =
   | { kind: "delete"; id: string }
   | { kind: "share"; id: string }
   | { kind: "convert"; id: string }
-  | { kind: "join" };
+  | { kind: "join" }
+  | { kind: "firewall"; id: string };
 
 export interface Toast { id: number; text: string; level: "error" | "ok" }
 
@@ -81,7 +82,33 @@ export function ago(iso: string | null | undefined): string {
 }
 
 /** Pulsa "Iniciar" gestionando esperas y confirmaciones del modo amigos. */
+let fwResolve: ((allow: boolean | null) => void) | null = null;
+/** Respuesta del aviso de Firewall: true = permitir, false = continuar sin permitir. */
+export function answerFirewall(allow: boolean) { const r = fwResolve; fwResolve = null; closeDialog(); r?.(allow); }
+
+/** En Windows, si no hay regla (o hay un bloqueo) pregunta antes de arrancar. `false` = cancelar. */
+async function ensureFirewall(id: string): Promise<boolean> {
+  const inst = app.instances.find((i) => i.id === id);
+  if (!inst) return true;
+  // Por túnel el agente conecta hacia fuera: no hace falta ninguna regla de entrada.
+  if (cloudStatus(id)?.tunnel?.useTunnel) return true;
+  const st = await api.getFirewallStatus(id).catch(() => null);
+  // Solo "no hay regla" o "bloqueado": nunca con "desconocido" ni "permitido".
+  if (!st || st.kind !== "windows" || (st.allowed && !st.blocked)) return true;
+  const key = `sh.fwDeclined.${inst.installationId}`;
+  if (Number(localStorage.getItem(key) ?? 0) >= 2) return true;
+  const answer = await new Promise<boolean | null>((res) => { fwResolve = res; app.dialog = { kind: "firewall", id }; });
+  if (answer === null) return false;
+  if (answer) {
+    await run(() => api.allowFirewall(id), "Firewall configurado");
+  } else {
+    localStorage.setItem(key, String(Number(localStorage.getItem(key) ?? 0) + 1));
+  }
+  return true;
+}
+
 export async function startServer(id: string) {
+  if (!(await ensureFirewall(id))) return;
   let r = await run(() => api.start(id));
   if (r?.kind === "confirm") {
     if (!confirm(r.messages.join("\n\n") + "\n\n¿Arrancar de todos modos?")) return;
@@ -127,7 +154,10 @@ export function select(id: string) {
   app.selectedId = id;
 }
 export const openDialog = (d: Dialog) => { app.dialog = d; };
-export const closeDialog = () => { app.dialog = null; };
+export const closeDialog = () => {
+  if (app.dialog?.kind === "firewall" && fwResolve) { const r = fwResolve; fwResolve = null; app.dialog = null; r(null); return; }
+  app.dialog = null;
+};
 
 let started = false;
 export async function init() {

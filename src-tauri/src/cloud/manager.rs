@@ -78,6 +78,8 @@ pub struct CloudStatus {
     pub members: Vec<MemberView>,
     /// El dueño te quitó de la lista de miembros.
     pub removed: bool,
+    /// Túnel (playit.gg) del grupo en este PC.
+    pub tunnel: Option<crate::tunnel::TunnelView>,
 }
 
 impl CloudStatus {
@@ -102,6 +104,7 @@ impl CloudStatus {
             last_result: None,
             members: vec![],
             removed: false,
+            tunnel: None,
         }
     }
 }
@@ -513,6 +516,8 @@ impl CloudManager {
             return;
         }
         let me = self.device_id().unwrap_or_default();
+        self.sync_tunnel(inst, &*store).await;
+        let tunnel = self.st().store.read(|c| c.instance(&inst.id).ok().map(|i| crate::tunnel::view_for(c, i)));
         let head = engine::read_head(&*store).await;
         let lock = clock::read_lock(&*store).await;
         let now = Utc::now();
@@ -527,6 +532,7 @@ impl CloudManager {
             s.atomic_lock = cfg.atomic_lock;
             s.local_generation = local_gen;
             s.checked_at = Some(now);
+            s.tunnel = tunnel;
             let mut err: Option<String> = None;
             match &head {
                 Ok(Some((h, _))) => {
@@ -778,6 +784,8 @@ impl CloudManager {
                         let m2 = me.clone();
                         let id2 = id.clone();
                         tauri::async_runtime::spawn(async move {
+                            // Con túnel, el agente de playit corre mientras este PC aloja el servidor.
+                            m2.st().tunnel.start(&id2);
                             let _ = m2.publish_host_info(&id2).await;
                         });
                     }
@@ -786,6 +794,7 @@ impl CloudManager {
                 break;
             }
             me.rt(|r| r.watching.remove(&id));
+            me.st().tunnel.stop(&id);
             if clock::push_needed(me.st().procs.reached_running(&id)) {
                 me.finish_hosting(&id).await;
             } else {
@@ -1435,6 +1444,56 @@ impl CloudManager {
         }
     }
 
+    // ---------- túnel del grupo (tunnel.json) ----------
+
+    /// Los miembros copian el túnel que publicó el dueño; el dueño lo vuelve a publicar si falta.
+    async fn sync_tunnel(&self, inst: &ServerInstance, store: &dyn CloudStore) {
+        let Some(sh) = inst.shared.as_ref() else { return };
+        let owner = sh.role == SharedRole::Owner;
+        match store.get(crate::tunnel::TUNNEL_FILE, None).await {
+            Ok(o) if !owner => {
+                let Ok(info) = serde_json::from_slice::<crate::tunnel::TunnelInfo>(&o.bytes) else { return };
+                if !info.configured() {
+                    return;
+                }
+                let g = sh.group_id.clone();
+                let _ = self.st().store.write(|c| {
+                    let conf = c.tunnels.entry(g).or_default();
+                    if conf.info != info {
+                        conf.info = info;
+                        Ok(())
+                    } else {
+                        Err(String::new())
+                    }
+                });
+            }
+            Err(super::s3::CloudError::NotFound) if owner => {
+                let info = self.st().store.read(|c| c.tunnels.get(&sh.group_id).map(|t| t.info.clone()));
+                if let Some(info) = info.filter(|i| i.configured()) {
+                    let _ = self.put_tunnel_file(&inst.id, &info).await;
+                }
+            }
+            Err(super::s3::CloudError::NotFound) => {
+                let g = sh.group_id.clone();
+                let _ = self.st().store.write(|c| if c.tunnels.remove(&g).is_some() { Ok(()) } else { Err(String::new()) });
+            }
+            _ => {}
+        }
+    }
+
+    pub async fn put_tunnel_file(&self, id: &str, info: &crate::tunnel::TunnelInfo) -> Res<()> {
+        let inst = self.instance(id)?;
+        let (store, _) = self.store_for(&inst)?;
+        let bytes = serde_json::to_vec_pretty(info).map_err(|e| e.to_string())?;
+        store.put(crate::tunnel::TUNNEL_FILE, bytes).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    pub async fn delete_tunnel_file(&self, id: &str) -> Res<()> {
+        let inst = self.instance(id)?;
+        let (store, _) = self.store_for(&inst)?;
+        store.delete(crate::tunnel::TUNNEL_FILE).await.map_err(|e| e.to_string())
+    }
+
     // ---------- invitaciones ----------
 
     pub fn create_invite(&self, id: &str) -> Res<String> {
@@ -1456,6 +1515,7 @@ impl CloudManager {
             display_name: inst.name.clone(),
             admin_password: inst.admin_password.clone(),
             cloud: CloudInvite::from(&cfg),
+            tunnel: self.st().store.read(|c| c.tunnels.get(&sh.group_id).map(|t| t.info.clone())).filter(|t| t.configured()),
         }
         .encode())
     }
@@ -1475,6 +1535,9 @@ impl CloudManager {
         let res = st.store.write(|c| {
             let ins_id = commands::ensure_installation(c, p, &inv.branch)?;
             c.cloud.insert(inv.group_id.clone(), cfg.clone());
+            if let Some(t) = inv.tunnel.clone().filter(|t| t.configured()) {
+                c.tunnels.entry(inv.group_id.clone()).or_default().info = t;
+            }
             c.instances.push(ServerInstance {
                 id: id.clone(),
                 name: inv.display_name.trim().to_string(),
@@ -1486,7 +1549,6 @@ impl CloudManager {
                 auto_update_on_start: true,
                 extra_args: vec![],
                 memory_gb: None,
-                use_official_script: false,
                 created_at: Utc::now(),
                 shared: Some(SharedInfo {
                     group_id: inv.group_id.clone(),

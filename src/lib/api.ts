@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CloudInput, CloudStatus, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
+  CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
 } from "./types";
@@ -78,6 +78,12 @@ export const api = {
   cloudSetAutoPull: (id: string, enabled: boolean) => invoke<void>("cloud_set_auto_pull", { id, enabled }),
   getHostInfo: (id: string, withPublicIp: boolean) => invoke<HostInfo | null>("get_host_info", { id, withPublicIp }),
   cloudRestore: (id: string, generation: number) => invoke<void>("cloud_restore", { id, generation }),
+  // túnel (playit.gg)
+  tunnelStatus: (id: string) => invoke<TunnelView>("tunnel_status", { id }),
+  tunnelPair: (id: string) => invoke<TunnelView>("tunnel_pair", { id }),
+  tunnelCancelPair: (id: string) => invoke<void>("tunnel_cancel_pair", { id }),
+  tunnelUnlink: (id: string) => invoke<void>("tunnel_unlink", { id }),
+  tunnelSetMode: (id: string, mode: ConnMode) => invoke<void>("tunnel_set_mode", { id, mode }),
 };
 
 export const events = {
@@ -95,6 +101,8 @@ export const events = {
     listen<CloudStatus[]>("cloud-update", (e) => cb(e.payload)),
   onCloudPulled: (cb: (e: { id: string }) => void): Promise<UnlistenFn> =>
     listen<{ id: string }>("cloud-pulled", (e) => cb(e.payload)),
+  onTunnelPair: (cb: (e: TunnelPairEvent) => void): Promise<UnlistenFn> =>
+    listen<TunnelPairEvent>("tunnel-pair", (e) => cb(e.payload)),
   onHandoffDone: (cb: (e: HandoffDoneEvent) => void): Promise<UnlistenFn> =>
     listen<HandoffDoneEvent>("handoff-done", (e) => cb(e.payload)),
   /** Pulsaron "Salir" en la bandeja con servidores en marcha: preguntar al usuario. */

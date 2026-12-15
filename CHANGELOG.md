@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.4.0
+- **Túnel integrado (playit.gg):** todos entran al servidor aunque quien aloja tenga CGNAT o doble router. Se vincula una vez desde Amigos → «Túnel (playit.gg)»; el túnel se comparte con el grupo y con las invitaciones nuevas, y el agente solo corre en el PC que aloja.
+- Opción «Conexión» por grupo: Automática, Directa o Túnel. Con túnel no se pide el aviso del Firewall.
+- La tarjeta «Cómo unirse» muestra la «Dirección del grupo» (siempre la misma) y recuerda desmarcar «Usar relé de Steam».
+- Windows: el servidor vuelve a arrancar tras una actualización del juego, sin modo script, y se contesta solo la pregunta de la contraseña de administrador.
+- El estado del router se lee del propio log del servidor y se elige la interfaz de red correcta (sin adaptadores virtuales).
+- Una sola comprobación de Firewall (misma en la tarjeta, la consola y el aviso previo) y aviso antes de arrancar si falta la regla.
+
 ## 0.3.3
 - El diagnóstico de red está siempre visible en la tarjeta del anfitrión, con los apartados «Firewall» y «Router».
 - Detecta y elimina las reglas de Windows que bloquean Java, que impedían que los amigos entraran.

@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { api } from "../lib/api";
   import { run, sharing, cloudStatus, toast, refresh, refreshOne, ago } from "../lib/store.svelte";
   import CloudForm from "./CloudForm.svelte";
   import JoinCard from "./JoinCard.svelte";
-  import type { CloudInput, InstanceInfo, MemberView, TestReport, VersionInfo } from "../lib/types";
+  import { events } from "../lib/api";
+  import type { CloudInput, ConnMode, InstanceInfo, MemberView, TestReport, VersionInfo } from "../lib/types";
 
   let { inst }: { inst: InstanceInfo } = $props();
   const sh = $derived(inst.shared ?? null);
@@ -47,6 +48,41 @@
     busy = true;
     await run(() => api.cloudForceRelease(inst.id), "Servidor liberado");
     busy = false;
+  };
+  // túnel (playit.gg)
+  const tv = $derived(cs?.tunnel ?? null);
+  let pairing = $state(false);
+  let pairMsg = $state("");
+  let pairUrl = $state<string | null>(null);
+  let unlisten: (() => void) | null = null;
+  onMount(() => {
+    events.onTunnelPair((e) => { if (e.id === inst.id) { pairMsg = e.message; pairUrl = e.url ?? pairUrl; } }).then((u) => (unlisten = u));
+  });
+  onDestroy(() => unlisten?.());
+  let pairError = $state("");
+  const pair = async () => {
+    pairing = true; pairMsg = "Iniciando…"; pairUrl = null; pairError = "";
+    try {
+      await api.tunnelPair(inst.id);
+      toast("Túnel listo", "ok");
+    } catch (e) {
+      pairError = String(e);
+    }
+    pairing = false; pairMsg = ""; pairUrl = null;
+    await api.cloudRefresh(inst.id).catch(() => {});
+  };
+  const cancelPair = () => api.tunnelCancelPair(inst.id);
+  const unlink = async () => {
+    if (!confirm("Se quitará el túnel de este grupo (la cuenta de playit no se borra). Tus amigos volverán a la conexión directa. ¿Continuar?")) return;
+    await run(() => api.tunnelUnlink(inst.id), "Túnel desvinculado");
+  };
+  const setMode = async (e: Event) => {
+    const mode = (e.currentTarget as HTMLSelectElement).value as ConnMode;
+    if ((await run(() => api.tunnelSetMode(inst.id, mode))) !== undefined) await refreshOne(inst.id);
+  };
+  const copyText = async (t: string) => {
+    try { await navigator.clipboard.writeText(t); toast("Copiado", "ok"); }
+    catch { toast("No se pudo copiar: selecciona el texto y cópialo a mano"); }
   };
   const staleOther = $derived(!!cs?.host && !cs.host.isMe && cs.host.stale);
   const oldOwn = $derived(!!cs?.host?.isMe && !cs.hosting && !running);
@@ -193,6 +229,43 @@
         {/if}
         <span class="notice small">Quien tenga este código recibe acceso a la nube del grupo (puede leer y escribir el mundo) y a la contraseña de administrador del servidor.
           Pásalo solo a amigos de confianza. Tus amigos no necesitan instalar nada más: al pegarlo en ServerHub, su primer «Iniciar» descarga el mundo.</span>
+      </div>
+    {/if}
+
+    {#if tv}
+      <div class="card">
+        <h3>Túnel (playit.gg)</h3>
+        {#if tv.configured}
+          <div class="row"><span class="dim">Dirección del grupo</span><b class="mono">{tv.host}:{tv.port}</b>
+            <button class="ghost" onclick={() => copyText(`${tv.host}:${tv.port}`)}>Copiar</button></div>
+          <span class="hint">Siempre es la misma, aloje quien aloje, y funciona aunque haya CGNAT o doble router.</span>
+        {:else if tv.canPair}
+          <p class="dim">Con un túnel, cualquiera del grupo puede alojar y todos entran, incluso con CGNAT o doble router. Se vincula una sola vez con una cuenta gratuita de playit.gg; tus amigos no hacen nada.</p>
+        {:else}
+          <p class="dim">Quien creó el grupo aún no configuró el túnel. Cuando lo haga aparecerá aquí solo.</p>
+        {/if}
+        {#if pairError}<div class="notice bad small">{pairError}</div>{/if}
+        {#if pairing}
+          <div class="notice small">{pairMsg}
+            {#if pairUrl}<br /><span class="mono">{pairUrl}</span> <button class="ghost" onclick={() => copyText(pairUrl ?? "")}>Copiar enlace</button>{/if}
+          </div>
+          <div><button class="ghost" onclick={cancelPair}>Cancelar</button></div>
+        {:else if tv.canPair}
+          <div class="row">
+            <button class={tv.configured ? "ghost" : "primary"} onclick={pair} disabled={busy || running || working}>
+              {tv.configured ? "Reparar túnel" : tv.linked ? "Terminar de crear el túnel" : "Vincular con playit"}</button>
+            {#if tv.configured || tv.linked}<button class="ghost" onclick={unlink} disabled={busy || running || working}>Desvincular</button>{/if}
+            {#if running || working}<span class="hint">Detén el servidor primero.</span>{/if}
+          </div>
+        {/if}
+        <label class="small row">Conexión
+          <select value={tv.mode} onchange={setMode}>
+            <option value="auto">Automática (túnel si existe)</option>
+            <option value="direct">Directa (IP pública y UPnP)</option>
+            <option value="tunnel" disabled={!tv.configured}>Túnel</option>
+          </select>
+        </label>
+        {#if tv.canPair}<span class="hint">El túnel (con su clave de playit) se guarda en la nube del grupo y en las invitaciones: cualquiera con acceso al grupo puede usarlo.</span>{/if}
       </div>
     {/if}
 

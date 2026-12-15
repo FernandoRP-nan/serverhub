@@ -1,32 +1,31 @@
-//! UPnP desde la propia app (igd-next): abre los puertos UDP del servidor en el router mientras corre,
-//! y detecta CGNAT comparando la IP externa del router con la IP pública que ve Internet.
+//! Diagnóstico de red del anfitrión. El estado del router sale del propio log de Project Zomboid
+//! (él abre los puertos por UPnP); ServerHub solo consulta al router (igd-next, por la interfaz de la
+//! ruta por defecto) la IP externa para detectar CGNAT / doble router. No abre puertos por su cuenta.
 
 use crate::commands::AppState;
 use crate::process::ServerStatus;
-use igd_next::aio::tokio::{search_gateway, Tokio};
-use igd_next::aio::Gateway;
-use igd_next::{PortMappingProtocol, SearchOptions};
+use igd_next::aio::tokio::search_gateway;
+use igd_next::SearchOptions;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-const LEASE_SECS: u32 = 3600;
-const RENEW_EVERY_SECS: u32 = 30 * 60;
 const DISCOVER_TIMEOUT: Duration = Duration::from_secs(3);
-const ADD_PORT_TIMEOUT: Duration = Duration::from_secs(5);
 const EXT_IP_TIMEOUT: Duration = Duration::from_secs(5);
 const PUBLIC_IP_TIMEOUT: Duration = Duration::from_secs(6);
-const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Tiempo máximo que se espera a que el juego diga cómo le fue con el router.
+const LOG_GRACE_SECS: u32 = 15;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpnpState {
-    /// "checking" | "ok" | "failed" | "unavailable"
+    /// "checking" | "unknown" (el juego no dijo nada del router). ok/failed/disabled se calculan al leer.
     pub status: String,
     pub gateway_external_ip: Option<String>,
     pub public_ip: Option<String>,
     pub cgnat_suspected: bool,
+    pub double_router_suspected: bool,
     pub error: Option<String>,
     /// "allowed" | "blocked" | "unknown" (`None` = aún sin comprobar)
     pub firewall: Option<String>,
@@ -35,6 +34,7 @@ pub struct UpnpState {
 static STATE: Mutex<Option<HashMap<String, UpnpState>>> = Mutex::new(None);
 static SESSIONS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static RECHECK: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static UPNP_LOG: Mutex<Option<HashMap<String, UpnpLog>>> = Mutex::new(None);
 
 pub fn get(id: &str) -> Option<UpnpState> {
     STATE.lock().unwrap().as_ref().and_then(|m| m.get(id).cloned())
@@ -61,6 +61,98 @@ pub fn checking(firewall: Option<String>) -> UpnpState {
     UpnpState { status: "checking".into(), firewall, ..Default::default() }
 }
 
+// ---------- el router según el log de Project Zomboid ----------
+
+/// Lo que el juego ha contado de su UPnP.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpnpLog {
+    pub default_ok: bool,
+    pub udp_ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouterVerdict {
+    Ok,
+    Failed(String),
+}
+
+impl UpnpLog {
+    /// Interpreta una línea del log del juego.
+    pub fn feed(&mut self, line: &str) {
+        let l = line.to_lowercase();
+        if l.contains("has been mapped successfully") {
+            if l.contains("udpport") {
+                self.udp_ok = true;
+            } else if l.contains("default port") || l.contains("defaultport") {
+                self.default_ok = true;
+            }
+            return;
+        }
+        if l.contains("[serverhub]") {
+            return;
+        }
+        let topic = l.contains("upnp") || l.contains("port forwarding") || l.contains("port mapping") || l.contains("igd") || l.contains("mapped");
+        let bad = ["fail", "error", "not found", "no igd", "unable", "could not", "couldn't", "not been mapped", "exception"].iter().any(|w| l.contains(w));
+        if topic && bad && self.error.is_none() {
+            self.error = Some(line.trim().to_string());
+        }
+    }
+
+    /// `None` mientras no haya nada concluyente.
+    pub fn verdict(&self) -> Option<RouterVerdict> {
+        if let Some(e) = &self.error {
+            return Some(RouterVerdict::Failed(e.clone()));
+        }
+        (self.default_ok && self.udp_ok).then_some(RouterVerdict::Ok)
+    }
+
+    /// Veredicto cuando ya pasó el tiempo de espera: con un solo puerto confirmado y ningún fallo se da por bueno.
+    pub fn final_verdict(&self) -> Option<RouterVerdict> {
+        self.verdict().or_else(|| (self.default_ok || self.udp_ok).then_some(RouterVerdict::Ok))
+    }
+}
+
+pub fn reset_upnp_log(id: &str) {
+    UPNP_LOG.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), UpnpLog::default());
+}
+
+/// Cada línea que entra en la consola de la instancia pasa por aquí.
+pub fn observe_log(id: &str, line: &str) {
+    let l = line.to_lowercase();
+    if !(l.contains("mapped") || l.contains("upnp") || l.contains("port forwarding") || l.contains("port mapping") || l.contains("igd")) {
+        return;
+    }
+    UPNP_LOG.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().feed(line);
+}
+
+fn log_of(id: &str) -> UpnpLog {
+    UPNP_LOG.lock().unwrap().as_ref().and_then(|m| m.get(id).cloned()).unwrap_or_default()
+}
+
+/// Estado del router para mostrar: "ok" | "failed" | "disabled" | "unknown" | "checking".
+pub fn router_status(upnp_ini: Option<bool>, log: &UpnpLog, session: Option<&str>, settled: bool) -> String {
+    if upnp_ini == Some(false) {
+        return "disabled".into();
+    }
+    let v = if settled { log.final_verdict() } else { log.verdict() };
+    match v {
+        Some(RouterVerdict::Ok) => "ok".into(),
+        Some(RouterVerdict::Failed(_)) => "failed".into(),
+        None => match session {
+            Some("unknown") => "unknown".into(),
+            _ => "checking".into(),
+        },
+    }
+}
+
+/// Lo que ven la tarjeta y `host_info`.
+pub fn effective_router_status(id: &str, upnp_ini: Option<bool>) -> String {
+    let st = get(id);
+    let settled = st.as_ref().map(|s| s.status != "checking").unwrap_or(false);
+    router_status(upnp_ini, &log_of(id), st.as_ref().map(|s| s.status.as_str()), settled)
+}
+
 /// Ejecuta `fut` con un límite de tiempo; el error es texto listo para mostrar.
 pub async fn bounded<T, E: std::fmt::Display>(d: Duration, fut: impl std::future::Future<Output = Result<T, E>>) -> Result<T, String> {
     match tokio::time::timeout(d, fut).await {
@@ -76,57 +168,46 @@ pub fn is_private_or_shared(ip: Ipv4Addr) -> bool {
     ip.is_private() || (o[0] == 100 && (64..=127).contains(&o[1]))
 }
 
-/// CGNAT / doble NAT: la IP externa del router es privada o no coincide con la pública real.
-pub fn cgnat_suspected(gateway_external: Option<IpAddr>, public_ip: Option<&str>) -> bool {
-    let Some(IpAddr::V4(g)) = gateway_external else { return false };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nat {
+    Direct,
+    /// La IP externa del router es privada / de operador: CGNAT.
+    Cgnat,
+    /// La IP externa del router es pública pero distinta de la que ve Internet.
+    DoubleRouter,
+}
+
+pub fn classify_nat(gateway_external: Option<IpAddr>, public_ip: Option<&str>) -> Nat {
+    let Some(IpAddr::V4(g)) = gateway_external else { return Nat::Direct };
+    if g.is_unspecified() {
+        return Nat::Direct;
+    }
     if is_private_or_shared(g) {
-        return true;
+        return Nat::Cgnat;
     }
     match public_ip.and_then(|p| p.parse::<IpAddr>().ok()) {
-        Some(p) => p != IpAddr::V4(g),
-        None => false,
-    }
-}
-
-async fn local_ip_towards(gw: SocketAddr) -> Option<Ipv4Addr> {
-    let s = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
-    s.connect(gw).await.ok()?;
-    match s.local_addr().ok()?.ip() {
-        IpAddr::V4(v) => Some(v),
-        _ => None,
-    }
-}
-
-/// Resultado final de un intento a partir de lo que se pudo averiguar.
-pub fn build_state(add: Result<(), String>, ext: Option<IpAddr>, public: Option<String>, firewall: Option<String>) -> UpnpState {
-    let (status, error) = match add {
-        Ok(()) => ("ok", None),
-        Err(e) => ("failed", Some(e)),
-    };
-    UpnpState {
-        status: status.into(),
-        gateway_external_ip: ext.map(|i| i.to_string()),
-        cgnat_suspected: cgnat_suspected(ext, public.as_deref()),
-        public_ip: public,
-        error,
-        firewall,
+        Some(p) if p != IpAddr::V4(g) => Nat::DoubleRouter,
+        _ => Nat::Direct,
     }
 }
 
 /// Líneas para la consola de la instancia con el resultado del router.
-pub fn router_log_lines(ports: &[u16], st: &UpnpState) -> Vec<String> {
+pub fn router_log_lines(ports: &[u16], status: &str, error: Option<&str>, st: &UpnpState) -> Vec<String> {
     let list = crate::firewall::port_list(ports);
-    let mut v = vec![match st.status.as_str() {
-        "ok" => match &st.gateway_external_ip {
-            Some(ip) => format!("[ServerHub] Router (UPnP): puertos {list} abiertos ✓ (IP externa {ip})"),
-            None => format!("[ServerHub] Router (UPnP): puertos {list} abiertos ✓"),
-        },
-        "failed" => format!("[ServerHub] Router (UPnP): falló: {}", st.error.as_deref().unwrap_or("error desconocido")),
-        _ => "[ServerHub] Router (UPnP): no disponible (UPnP desactivado o sin router compatible)".to_string(),
+    let mut v = vec![match status {
+        "ok" => format!("[ServerHub] Router (UPnP): el juego abrió los puertos {list} ✓"),
+        "failed" => format!("[ServerHub] Router (UPnP): falló: {}", error.unwrap_or("error desconocido")),
+        "disabled" => "[ServerHub] Router (UPnP): desactivado en el servidor (UPnP=false); abre los puertos a mano".to_string(),
+        _ => "[ServerHub] Router (UPnP): sin información del juego (¿UPnP sin respuesta del router?)".to_string(),
     }];
     if st.cgnat_suspected {
         v.push(format!(
-            "[ServerHub] CGNAT sospechado: router {} vs pública {}",
+            "[ServerHub] CGNAT sospechado: el router declara {} (no es pública)",
+            st.gateway_external_ip.as_deref().unwrap_or("?")
+        ));
+    } else if st.double_router_suspected {
+        v.push(format!(
+            "[ServerHub] Doble router posible: router {} vs pública {}",
             st.gateway_external_ip.as_deref().unwrap_or("?"),
             st.public_ip.as_deref().unwrap_or("desconocida")
         ));
@@ -134,52 +215,38 @@ pub fn router_log_lines(ports: &[u16], st: &UpnpState) -> Vec<String> {
     v
 }
 
-async fn discover() -> Option<Gateway<Tokio>> {
+/// IP externa que declara el router, buscándolo por la interfaz de la ruta por defecto.
+async fn gateway_external_ip(bind: Option<Ipv4Addr>) -> Option<IpAddr> {
     let mut opts = SearchOptions::default();
+    if let Some(b) = bind {
+        opts.bind_addr = SocketAddr::new(IpAddr::V4(b), 0);
+    }
     opts.timeout = Some(DISCOVER_TIMEOUT);
     opts.single_search_timeout = Some(DISCOVER_TIMEOUT);
-    tokio::time::timeout(DISCOVER_TIMEOUT + Duration::from_millis(500), search_gateway(opts)).await.ok()?.ok()
+    let gw = tokio::time::timeout(DISCOVER_TIMEOUT + Duration::from_millis(500), search_gateway(opts)).await.ok()?.ok()?;
+    bounded(EXT_IP_TIMEOUT, gw.get_external_ip()).await.ok()
 }
 
-/// Abre (o renueva) cada puerto con su propio límite de tiempo; devuelve el primer error.
-async fn add_ports(gw: &Gateway<Tokio>, ports: &[u16]) -> Result<(), String> {
-    let Some(lan) = tokio::time::timeout(Duration::from_secs(2), local_ip_towards(gw.addr)).await.ok().flatten() else {
-        return Err("no se encontró la IP local".into());
-    };
-    let mut first = None;
-    for &p in ports {
-        let r = bounded(
-            ADD_PORT_TIMEOUT,
-            gw.add_port(PortMappingProtocol::UDP, p, SocketAddr::new(IpAddr::V4(lan), p), LEASE_SECS, "ServerHub"),
-        )
-        .await;
-        if let Err(e) = r {
-            first.get_or_insert(format!("puerto {p}: {e}"));
-        }
-    }
-    first.map_or(Ok(()), Err)
-}
-
-struct Attempt {
-    gw: Option<Gateway<Tokio>>,
-    state: UpnpState,
-}
-
-/// Un intento completo (≈ 20 s como máximo): router, IP externa e IP pública.
-async fn attempt(ports: &[u16], firewall: Option<String>) -> Attempt {
-    let Some(gw) = discover().await else {
-        return Attempt { gw: None, state: UpnpState { status: "unavailable".into(), firewall, ..Default::default() } };
-    };
-    let add = add_ports(&gw, ports).await;
+/// IP externa del router + IP pública y qué tipo de NAT parece.
+async fn probe_nat(firewall: Option<String>) -> UpnpState {
     let (ext, public) = tokio::join!(
-        bounded(EXT_IP_TIMEOUT, gw.get_external_ip()),
+        gateway_external_ip(crate::hostinfo::primary_ip()),
         tokio::time::timeout(PUBLIC_IP_TIMEOUT, crate::hostinfo::public_ip())
     );
-    let state = build_state(add, ext.ok(), public.ok().flatten(), firewall);
-    Attempt { gw: Some(gw), state }
+    let public = public.ok().flatten();
+    let nat = classify_nat(ext, public.as_deref());
+    UpnpState {
+        status: "checking".into(),
+        gateway_external_ip: ext.map(|i| i.to_string()),
+        cgnat_suspected: nat == Nat::Cgnat,
+        double_router_suspected: nat == Nat::DoubleRouter,
+        public_ip: public,
+        error: None,
+        firewall,
+    }
 }
 
-/// Sigue al servidor `id`: abre los puertos cuando llega a "Running", los renueva y los quita al parar.
+/// Sigue al servidor `id`: cuando llega a "Running" comprueba firewall, router (log del juego) y NAT.
 /// Idempotente: si ya hay sesión para `id`, no hace nada.
 pub fn spawn_session(app: AppHandle, id: String) {
     if !SESSIONS.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.clone()) {
@@ -210,7 +277,7 @@ pub fn recheck_network(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
-fn ports_of(app: &AppHandle, id: &str) -> Vec<u16> {
+fn ports_of(app: &AppHandle, id: &str) -> (Vec<u16>, Option<bool>) {
     let s = app.state::<AppState>();
     s.store
         .read(|c| {
@@ -221,7 +288,7 @@ fn ports_of(app: &AppHandle, id: &str) -> Vec<u16> {
             v.sort_unstable();
             v.dedup();
             v.retain(|p| *p != 0);
-            Some(v)
+            Some((v, ci.upnp))
         })
         .unwrap_or_default()
 }
@@ -233,21 +300,17 @@ async fn publish(app: &AppHandle, id: &str) {
     }
 }
 
-/// Comprueba el firewall, lo anota en la consola y publica el resumen.
+/// Comprueba el firewall (misma función que la tarjeta), lo anota en la consola y publica el resumen.
 async fn firewall_task(app: AppHandle, id: String) {
-    let target = {
-        let s = app.state::<AppState>();
-        crate::firewall::target(&s, &id)
-    };
-    let st = match target {
-        Ok((ins, program, ports)) => crate::firewall::check(&ins, &program, &ports).await,
-        Err(e) => crate::firewall::FirewallStatus {
-            kind: "error".into(),
-            allowed: false,
-            blocked: false,
-            ports: String::new(),
-            message: Some(e),
-        },
+    let st = {
+        let target = {
+            let s = app.state::<AppState>();
+            crate::firewall::target(&s, &id)
+        };
+        match target {
+            Ok((ins, program, ports)) => crate::firewall::check(&ins, &program, &ports).await,
+            Err(e) => crate::firewall::error_status(e, String::new()),
+        }
     };
     if let Some(l) = crate::firewall::log_line(&st) {
         app.state::<AppState>().procs.log(&id, &l);
@@ -267,29 +330,45 @@ async fn session(app: &AppHandle, id: &str) {
             _ => tokio::time::sleep(Duration::from_secs(2)).await,
         }
     }
-    let ports = ports_of(app, id);
+    if crate::tunnel::in_use(app, id) {
+        app.state::<AppState>().procs.log(id, "[ServerHub] Conexión por túnel: no hace falta abrir puertos ni permitir el Firewall");
+        return;
+    }
+    let (ports, upnp_ini) = ports_of(app, id);
     if ports.is_empty() {
         return;
     }
-    let mut gw: Option<Gateway<Tokio>>;
     loop {
         let fw = get(id).and_then(|s| s.firewall);
         set(id, Some(checking(fw)));
         tauri::async_runtime::spawn(firewall_task(app.clone(), id.to_string()));
-        let at = attempt(&ports, get(id).and_then(|s| s.firewall)).await;
-        gw = at.gw;
-        for l in router_log_lines(&ports, &at.state) {
+        // El juego cuenta cómo le fue con el router poco después de arrancar.
+        let nat = probe_nat(get(id).and_then(|s| s.firewall)).await;
+        let mut waited = 0;
+        while waited < LOG_GRACE_SECS && log_of(id).verdict().is_none() && upnp_ini != Some(false) && status().is_active() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            waited += 1;
+        }
+        let log = log_of(id);
+        let rs = router_status(upnp_ini, &log, None, true);
+        let err = match log.final_verdict() {
+            Some(RouterVerdict::Failed(e)) => Some(e),
+            _ => None,
+        };
+        let mut st = nat;
+        st.status = if rs == "unknown" || rs == "checking" { "unknown".into() } else { "settled".into() };
+        st.error = err.clone();
+        for l in router_log_lines(&ports, &rs, err.as_deref(), &st) {
             app.state::<AppState>().procs.log(id, &l);
         }
         // Conserva el firewall que haya llegado mientras tanto.
         modify(id, |s| {
-            let fw = s.firewall.clone().or(at.state.firewall.clone());
-            *s = at.state;
+            let fw = s.firewall.clone().or(st.firewall.clone());
+            *s = st;
             s.firewall = fw;
         });
         publish(app, id).await;
-        // Espera: renueva cada 30 min, atiende "volver a comprobar" y termina al parar.
-        let mut waited = 0u32;
+        // Espera a "volver a comprobar" o a que el servidor se detenga.
         let rechecked = loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             if !status().is_active() {
@@ -298,21 +377,7 @@ async fn session(app: &AppHandle, id: &str) {
             if RECHECK.lock().unwrap().get_or_insert_with(HashSet::new).remove(id) {
                 break true;
             }
-            waited += 1;
-            if waited >= RENEW_EVERY_SECS {
-                waited = 0;
-                if let Some(g) = &gw {
-                    let _ = add_ports(g, &ports).await;
-                }
-            }
         };
-        if let Some(g) = &gw {
-            if !rechecked {
-                for p in &ports {
-                    let _ = bounded(REMOVE_TIMEOUT, g.remove_port(PortMappingProtocol::UDP, *p)).await;
-                }
-            }
-        }
         if !rechecked {
             return;
         }
@@ -323,21 +388,67 @@ async fn session(app: &AppHandle, id: &str) {
 mod tests {
     use super::*;
 
+    fn log(lines: &[&str]) -> UpnpLog {
+        let mut l = UpnpLog::default();
+        for x in lines {
+            l.feed(x);
+        }
+        l
+    }
+
     #[test]
-    fn cgnat_rules() {
+    fn nat_classification() {
         let ip = |s: &str| Some(s.parse::<IpAddr>().unwrap());
-        assert!(cgnat_suspected(ip("10.1.2.3"), Some("203.0.113.5")));
-        assert!(cgnat_suspected(ip("172.16.0.9"), None));
-        assert!(cgnat_suspected(ip("172.31.255.1"), None));
-        assert!(cgnat_suspected(ip("192.168.1.1"), None));
-        assert!(cgnat_suspected(ip("100.64.0.1"), None));
-        assert!(cgnat_suspected(ip("100.127.255.254"), None));
-        assert!(!cgnat_suspected(ip("100.128.0.1"), Some("100.128.0.1")));
-        assert!(!cgnat_suspected(ip("172.32.0.1"), Some("172.32.0.1")));
-        assert!(!cgnat_suspected(ip("203.0.113.5"), Some("203.0.113.5")));
-        assert!(cgnat_suspected(ip("203.0.113.5"), Some("198.51.100.7")));
-        assert!(!cgnat_suspected(ip("203.0.113.5"), None));
-        assert!(!cgnat_suspected(None, Some("203.0.113.5")));
+        assert_eq!(classify_nat(ip("10.1.2.3"), Some("203.0.113.5")), Nat::Cgnat);
+        assert_eq!(classify_nat(ip("192.168.1.1"), None), Nat::Cgnat);
+        assert_eq!(classify_nat(ip("100.64.0.1"), None), Nat::Cgnat);
+        assert_eq!(classify_nat(ip("100.127.255.254"), None), Nat::Cgnat);
+        assert_eq!(classify_nat(ip("100.128.0.1"), Some("100.128.0.1")), Nat::Direct);
+        assert_eq!(classify_nat(ip("203.0.113.5"), Some("203.0.113.5")), Nat::Direct);
+        assert_eq!(classify_nat(ip("203.0.113.5"), Some("198.51.100.7")), Nat::DoubleRouter);
+        assert_eq!(classify_nat(ip("203.0.113.5"), None), Nat::Direct);
+        assert_eq!(classify_nat(None, Some("203.0.113.5")), Nat::Direct);
+    }
+
+    #[test]
+    fn parses_pz_upnp_success() {
+        let mut l = log(&["LOG : Network f:0> Router detection/configuration starting.", "trying to setup port forwarding rules..."]);
+        assert_eq!(l.verdict(), None);
+        l.feed("LOG : Network f:0> Default port has been mapped successfully");
+        assert_eq!(l.verdict(), None);
+        assert_eq!(l.final_verdict(), Some(RouterVerdict::Ok));
+        l.feed("LOG : Network f:0> AdditionUDPPort has been mapped successfully");
+        assert_eq!(l.verdict(), Some(RouterVerdict::Ok));
+    }
+
+    #[test]
+    fn parses_pz_upnp_failure() {
+        let l = log(&["trying to setup port forwarding rules...", "WARN : Network> UPnP: No IGD found, port forwarding failed"]);
+        assert!(matches!(l.verdict(), Some(RouterVerdict::Failed(e)) if e.contains("No IGD")));
+        let l = log(&["ERROR: Default port could not be mapped"]);
+        assert!(matches!(l.verdict(), Some(RouterVerdict::Failed(_))));
+        // Líneas sin relación no cuentan.
+        assert_eq!(log(&["LOG : General> error loading texture", "SERVER STARTED"]).verdict(), None);
+    }
+
+    #[test]
+    fn router_status_rules() {
+        let ok = log(&["Default port has been mapped successfully", "AdditionUDPPort has been mapped successfully"]);
+        assert_eq!(router_status(Some(false), &ok, None, false), "disabled");
+        assert_eq!(router_status(None, &ok, None, false), "ok");
+        assert_eq!(router_status(None, &log(&["UPnP failed"]), None, false), "failed");
+        assert_eq!(router_status(None, &UpnpLog::default(), Some("checking"), false), "checking");
+        assert_eq!(router_status(None, &UpnpLog::default(), Some("unknown"), true), "unknown");
+    }
+
+    #[test]
+    fn observe_and_reset() {
+        reset_upnp_log("t-obs");
+        observe_log("t-obs", "Default port has been mapped successfully");
+        observe_log("t-obs", "AdditionUDPPort has been mapped successfully");
+        assert_eq!(effective_router_status("t-obs", None), "ok");
+        reset_upnp_log("t-obs");
+        assert_eq!(effective_router_status("t-obs", None), "checking");
     }
 
     #[test]
@@ -355,43 +466,14 @@ mod tests {
     }
 
     #[test]
-    fn state_transitions() {
-        let c = checking(Some("allowed".into()));
-        assert_eq!(c.status, "checking");
-        assert_eq!(c.firewall.as_deref(), Some("allowed"));
-        let ext: Option<IpAddr> = "203.0.113.5".parse().ok();
-        let ok = build_state(Ok(()), ext, Some("203.0.113.5".into()), None);
-        assert_eq!(ok.status, "ok");
-        assert!(!ok.cgnat_suspected && ok.error.is_none());
-        let failed = build_state(Err("puerto 1: tiempo agotado (5 s)".into()), ext, None, None);
-        assert_eq!(failed.status, "failed");
-        assert!(failed.error.is_some());
-        let cg = build_state(Ok(()), "10.0.0.1".parse().ok(), Some("1.2.3.4".into()), None);
-        assert!(cg.cgnat_suspected);
-        // set/get/modify
-        set("t-id", Some(checking(None)));
-        modify("t-id", |s| s.status = "ok".into());
-        assert_eq!(get("t-id").unwrap().status, "ok");
-        set("t-id", None);
-        assert!(get("t-id").is_none());
-    }
-
-    #[test]
     fn log_lines() {
-        let ext: Option<IpAddr> = "203.0.113.5".parse().ok();
-        let ok = build_state(Ok(()), ext, Some("203.0.113.5".into()), None);
-        assert_eq!(
-            router_log_lines(&[16271, 16272], &ok),
-            vec!["[ServerHub] Router (UPnP): puertos 16271-16272 abiertos ✓ (IP externa 203.0.113.5)"]
-        );
-        let un = UpnpState { status: "unavailable".into(), ..Default::default() };
-        assert_eq!(
-            router_log_lines(&[1], &un),
-            vec!["[ServerHub] Router (UPnP): no disponible (UPnP desactivado o sin router compatible)"]
-        );
-        let f = build_state(Err("x".into()), None, None, None);
-        assert_eq!(router_log_lines(&[1], &f), vec!["[ServerHub] Router (UPnP): falló: x"]);
-        let cg = build_state(Ok(()), "10.0.0.1".parse().ok(), Some("1.2.3.4".into()), None);
-        assert_eq!(router_log_lines(&[1], &cg)[1], "[ServerHub] CGNAT sospechado: router 10.0.0.1 vs pública 1.2.3.4");
+        let st = UpnpState::default();
+        let ok = router_log_lines(&[16271, 16272], "ok", None, &st);
+        assert_eq!(ok, vec!["[ServerHub] Router (UPnP): el juego abrió los puertos 16271-16272 ✓"]);
+        assert_eq!(router_log_lines(&[1], "failed", Some("x"), &st), vec!["[ServerHub] Router (UPnP): falló: x"]);
+        let cg = UpnpState { cgnat_suspected: true, gateway_external_ip: Some("10.0.0.1".into()), ..Default::default() };
+        assert!(router_log_lines(&[1], "ok", None, &cg)[1].starts_with("[ServerHub] CGNAT sospechado"));
+        let dr = UpnpState { double_router_suspected: true, gateway_external_ip: Some("1.1.1.1".into()), public_ip: Some("2.2.2.2".into()), ..Default::default() };
+        assert_eq!(router_log_lines(&[1], "ok", None, &dr)[1], "[ServerHub] Doble router posible: router 1.1.1.1 vs pública 2.2.2.2");
     }
 }
