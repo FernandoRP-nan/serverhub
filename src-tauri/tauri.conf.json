@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ServerHub",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "identifier": "dev.nanrroti.serverhub",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -35,8 +35,7 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/syncthing",
-      "binaries/playit"
+      "binaries/syncthing"
     ],
     "targets": [
       "nsis",

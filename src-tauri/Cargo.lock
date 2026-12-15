@@ -4128,13 +4128,14 @@ dependencies = [
 
 [[package]]
 name = "serverhub"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "blake3",
  "chrono",
  "dirs 6.0.0",
+ "flate2",
  "futures-util",
  "hmac 0.12.1",
  "http",

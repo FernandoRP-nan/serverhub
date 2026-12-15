@@ -174,7 +174,7 @@ export interface HostInfo {
 export type ConnMode = "auto" | "direct" | "tunnel";
 export interface TunnelView {
   configured: boolean; host: string; hostname: string; port: number; udpPort: number;
-  mode: ConnMode; useTunnel: boolean; linked: boolean; canPair: boolean;
+  mode: ConnMode; useTunnel: boolean; linked: boolean; canPair: boolean; agentError?: string | null;
 }
 export interface TunnelPairEvent { id: string; message: string; url: string | null }
 export interface FirewallStatus { kind: "windows" | "firewalld" | "none" | "error"; allowed: boolean; blocked: boolean; ports: string; message?: string | null }

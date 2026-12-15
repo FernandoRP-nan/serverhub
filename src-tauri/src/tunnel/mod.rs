@@ -93,6 +93,8 @@ pub struct TunnelView {
     pub linked: bool,
     /// Solo el dueño puede vincular / cambiar el túnel.
     pub can_pair: bool,
+    /// El agente de playit no se puede ejecutar en este equipo (resultado de la comprobación de arranque).
+    pub agent_error: Option<String>,
 }
 
 pub fn view_for(cfg: &Config, inst: &ServerInstance) -> TunnelView {
@@ -109,6 +111,7 @@ pub fn view_for(cfg: &Config, inst: &ServerInstance) -> TunnelView {
         use_tunnel: use_tunnel(conf.mode, configured),
         linked: !conf.info.secret.is_empty(),
         can_pair: sh.map(|s| s.role == SharedRole::Owner).unwrap_or(false) && is_cloud(inst),
+        agent_error: agent::check_error(),
     }
 }
 
@@ -175,6 +178,8 @@ struct PairEvent<'a> {
 
 impl TunnelManager {
     pub fn new(app: AppHandle) -> Self {
+        // Comprobación de arranque: un binario roto se detecta aquí y no al intentar hospedar.
+        std::thread::spawn(agent::self_check);
         TunnelManager { app, cancel: Default::default() }
     }
 
@@ -302,8 +307,62 @@ impl TunnelManager {
         })
     }
 
+    fn api(&self, id: &str, secret: Option<String>) -> PlayitApi {
+        let app = self.app.clone();
+        let id = id.to_string();
+        PlayitApi::new(secret, std::sync::Arc::new(move |l: &str| app.state::<AppState>().procs.log(&id, l)))
+    }
+
+    /// Arranca el agente con la clave recién obtenida y espera a que conecte con playit
+    /// (la web de playit lo ve "en línea"); después lo detiene. Los fallos no impiden seguir.
+    async fn warm_up_agent(&self, id: &str, group: &str, secret: &str) {
+        let spawned = agent::binary().and_then(|bin| spawn_agent(&bin, group, secret));
+        let (mut child, file) = match spawned {
+            Ok(x) => x,
+            Err(e) => {
+                self.console(id, &format!("[ServerHub] playit: no se pudo probar el agente ({e}); se continúa"));
+                return;
+            }
+        };
+        self.progress(id, "Conectando el agente con playit.gg…", None);
+        let pid = child.id().unwrap_or(0) as i32;
+        let mut connected = false;
+        if let Some(err) = child.stderr.take() {
+            let mut lines = BufReader::new(err).lines();
+            let seen = std::sync::Mutex::new(Vec::<String>::new());
+            let wait = async {
+                while let Ok(Some(l)) = lines.next_line().await {
+                    match agent::classify(&l) {
+                        Some(agent::Line::Ready | agent::Line::Pending) => return true,
+                        Some(agent::Line::Problem(m)) => self.console(id, &format!("[ServerHub] playit agente: {m}")),
+                        None => {
+                            let mut v = seen.lock().unwrap();
+                            v.push(l.replace(secret, "***").chars().take(200).collect());
+                            if v.len() > 4 {
+                                v.remove(0);
+                            }
+                        }
+                    }
+                }
+                false
+            };
+            connected = tokio::time::timeout(Duration::from_secs(60), wait).await.unwrap_or(false);
+            if !connected {
+                for l in seen.lock().unwrap().iter() {
+                    self.console(id, &format!("[ServerHub] playit agente: {l}"));
+                }
+            }
+        }
+        self.console(id, &format!("[ServerHub] playit: agente {}", if connected { "conectado" } else { "sin confirmar conexión (se continúa)" }));
+        if pid > 0 {
+            crate::process::terminate_tree(pid);
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        let _ = std::fs::remove_file(&file);
+    }
+
     async fn claim(&self, id: &str) -> Res<String> {
-        let api = PlayitApi::new(None);
+        let api = self.api(id, None);
         let code = new_claim_code();
         let url = claim_url(&code);
         self.progress(id, "Se abrió playit.gg en tu navegador: inicia sesión y acepta la vinculación.", Some(&url));
@@ -324,12 +383,13 @@ impl TunnelManager {
                 Err(ApiErr::Fail(f)) if f == "CodeExpired" || f == "InvalidCode" => return Err(format!("El código de vinculación no es válido ({f}); inténtalo de nuevo")),
                 Err(e) => {
                     errors += 1;
-                    if errors > 8 {
+                    if errors > 15 {
                         return Err(e.to_string());
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            // La web de playit solo ve el "agente" en línea mientras /claim/setup se repite; el agente oficial lo hace cada 200 ms.
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
         let mut last = ApiErr::Transport("sin respuesta".into());
         for _ in 0..15 {
@@ -359,25 +419,69 @@ impl TunnelManager {
     }
 
     async fn pair_inner(&self, id: &str, inst: &ServerInstance, group: &str) -> Res<()> {
+        agent::binary()?;
+        if agent::check_error().is_none() {
+            // Si la comprobación aún no terminó o falló, se repite aquí (bloqueante y breve).
+            let _ = tokio::task::spawn_blocking(agent::self_check).await;
+        }
+        if let Some(e) = agent::check_error() {
+            return Err(e);
+        }
+        let explain = |e: ApiErr| match e {
+            ApiErr::Fail(f) => format!("playit.gg no creó el túnel: {}", api::explain(&f)),
+            other => other.to_string(),
+        };
+        // Con una clave guardada no se vuelve a vincular, salvo que playit diga que ya no es válida.
         let mut secret = self.conf(group).info.secret;
+        if !secret.is_empty() {
+            match self.api(id, Some(secret.clone())).agent_id().await {
+                Err(e) if e.is_auth() => {
+                    self.console(id, "[ServerHub] playit: la clave guardada ya no es válida; se vinculará de nuevo");
+                    self.save_info(group, |i| *i = TunnelInfo::default())?;
+                    secret.clear();
+                }
+                Err(e) => return Err(explain(e)),
+                Ok(_) => {}
+            }
+        }
         if secret.is_empty() {
             secret = self.claim(id).await?;
             let s = secret.clone();
             self.save_info(group, |i| i.secret = s)?;
         }
-        let api = PlayitApi::new(Some(secret.clone()));
+        // El agente debe conectar de verdad para quedar registrado (si no, playit responde AgentVersionTooOld al crear).
+        self.warm_up_agent(id, group, &secret).await;
+        let api = self.api(id, Some(secret.clone()));
         self.progress(id, "Preparando el túnel en playit.gg…", None);
-        let explain = |e: ApiErr| match e {
-            ApiErr::Fail(f) => format!("playit.gg no creó el túnel: {}", api::explain(&f)),
-            other => other.to_string(),
-        };
         let agent_id = api.agent_id().await.map_err(explain)?;
         let name = tunnel_name(group);
         let known = self.conf(group).info.tunnel_id;
         let is_ours = |t: &api::TunnelSummary| (t.id == known || t.name == name) && t.port_type == "udp" && t.port_count >= 2;
         let mut tunnel = api.list_tunnels().await.map_err(explain)?.into_iter().find(is_ours);
-        if tunnel.is_none() {
-            api.create_tunnel(&agent_id, &name).await.map_err(explain)?;
+        // Un túnel atado a otro agente (p. ej. una vinculación anterior) no llegaría a este PC: se reapunta o se recrea.
+        if let Some(t) = tunnel.clone().filter(|t| t.origin_agent_id.as_deref().is_some_and(|a| a != agent_id)) {
+            self.progress(id, "Reapuntando el túnel a este agente…", None);
+            if let Err(e) = api.update_tunnel_origin(&t.id, &agent_id).await {
+                self.console(id, &format!("[ServerHub] playit: no se pudo reapuntar el túnel ({e}); se recreará"));
+                api.delete_tunnel(&t.id).await.map_err(explain)?;
+                tunnel = None;
+            } else {
+                tunnel = None; // se vuelve a leer para tomar el estado actual
+            }
+        }
+        if tunnel.is_none() && !api.list_tunnels().await.map_err(explain)?.iter().any(is_ours) {
+            let mut attempt = 0;
+            loop {
+                match api.create_tunnel(&agent_id, &name).await {
+                    Ok(_) => break,
+                    // El agente acaba de registrarse: playit puede tardar unos segundos en aceptarlo.
+                    Err(ApiErr::Fail(f)) if f == "AgentVersionTooOld" && attempt < 4 => {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                    Err(e) => return Err(explain(e)),
+                }
+            }
         }
         // playit asigna la IP y el puerto unos segundos después de crear el túnel.
         let mut tries = 0;

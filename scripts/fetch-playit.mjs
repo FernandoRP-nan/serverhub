@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Descarga el agente de playit.gg (versión fijada, BSD-2-Clause), verifica su SHA-256 contra la huella
-// fijada aquí y lo deja en src-tauri/binaries/ con el nombre que espera Tauri (externalBin "binaries/playit").
+// fijada aquí y lo deja en src-tauri/binaries/ (en Windows es el externalBin "binaries/playit"; en Linux se empaqueta como recurso, ver tauri.linux.conf.json).
 // Se usa el demonio sin ventana (`playit-linux-amd64` en Linux y `playitd-windows-x86_64-signed.exe` en Windows),
 // no la interfaz gráfica. Solo módulos integrados de Node.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, chmodSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,7 +39,20 @@ async function get(url) {
   return Buffer.from(await r.arrayBuffer());
 }
 
-export async function fetchAll({ force = false, only = null } = {}) {
+// El AppImage hace `strip`/patchelf de todo ELF que encuentre (también como recurso) y rompe el static-pie de playit
+// (segfault). En Linux se empaqueta comprimido (no es un ELF) y ServerHub lo descomprime en su carpeta de datos.
+function packLinux() {
+  const src = join(outDir, "playit-x86_64-unknown-linux-gnu");
+  if (!existsSync(src)) return;
+  writeFileSync(join(outDir, "playit-linux-x86_64.gz"), gzipSync(readFileSync(src), { level: 9, mtime: 0 }));
+}
+
+export async function fetchAll(opts = {}) {
+  await fetchBinaries(opts);
+  packLinux();
+}
+
+async function fetchBinaries({ force = false, only = null } = {}) {
   const targets = TARGETS.filter((t) => !only || only.includes(t.triple));
   const missing = targets.filter((t) => force || [t.out, ...(t.alsoAs ?? [])].some((f) => !existsSync(join(outDir, f))));
   if (!missing.length) { console.log("El agente de playit ya está descargado."); return; }

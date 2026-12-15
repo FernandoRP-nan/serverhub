@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.4.1
+- Corrige el agente de playit en el AppImage de Linux: se dañaba al empaquetar y no arrancaba.
+- Corrige la creación del túnel (error «failed to parse body» y «AgentVersionTooOld»).
+- La vinculación reutiliza la cuenta de playit guardada en vez de pedir vincular de nuevo.
+- Registro detallado de las llamadas a playit para diagnosticar fallos.
+
 ## 0.4.0
 - **Túnel integrado (playit.gg):** todos entran al servidor aunque quien aloja tenga CGNAT o doble router. Se vincula una vez desde Amigos → «Túnel (playit.gg)»; el túnel se comparte con el grupo y con las invitaciones nuevas, y el agente solo corre en el PC que aloja.
 - Opción «Conexión» por grupo: Automática, Directa o Túnel. Con túnel no se pide el aviso del Firewall.

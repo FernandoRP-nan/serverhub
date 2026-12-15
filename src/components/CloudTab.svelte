@@ -244,6 +244,7 @@
         {:else}
           <p class="dim">Quien creó el grupo aún no configuró el túnel. Cuando lo haga aparecerá aquí solo.</p>
         {/if}
+        {#if tv.agentError}<div class="notice bad small">{tv.agentError}</div>{/if}
         {#if pairError}<div class="notice bad small">{pairError}</div>{/if}
         {#if pairing}
           <div class="notice small">{pairMsg}
