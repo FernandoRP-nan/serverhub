@@ -163,11 +163,12 @@ export interface HostInfo {
   upnpEnabled: boolean | null;
   steamHint: string;
   ready?: boolean;
-  upnpStatus?: "ok" | "failed" | "unavailable" | null;
+  upnpStatus?: "checking" | "ok" | "failed" | "unavailable" | null;
   gatewayExternalIp?: string | null;
   cgnatSuspected?: boolean;
+  firewallStatus?: "allowed" | "blocked" | "unknown" | null;
 }
-export interface FirewallStatus { kind: "windows" | "firewalld" | "none"; allowed: boolean; ports: string }
+export interface FirewallStatus { kind: "windows" | "firewalld" | "none" | "error"; allowed: boolean; blocked: boolean; ports: string; message?: string | null }
 export interface ProbeTarget { addr: string; ok: boolean; rttMs: number | null; pong: boolean }
 export interface ProbeResult { public: ProbeTarget | null; lan: ProbeTarget | null }
 export interface CloudHost {

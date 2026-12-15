@@ -197,6 +197,7 @@ pub fn run() {
             commands::get_host_info,
             firewall::get_firewall_status,
             firewall::allow_firewall,
+            netdiag::recheck_network,
             netprobe::probe_connection,
             cloud::cloud_check_now,
             cloud::cloud_set_auto_pull,

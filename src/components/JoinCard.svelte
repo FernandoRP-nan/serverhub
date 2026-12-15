@@ -21,7 +21,8 @@
   async function load() {
     if (mode === "host") {
       local = (await run(() => api.getHostInfo(inst.id, active))) ?? null;
-      fw = (await api.getFirewallStatus(inst.id).catch(() => null)) ?? null;
+      fw = (await api.getFirewallStatus(inst.id).catch((e): FirewallStatus =>
+        ({ kind: "error", allowed: false, blocked: false, ports: "", message: String(e) })));
     }
     const s = await run(() => api.getSettings(inst.id));
     password = s?.Password ?? "";
@@ -35,7 +36,7 @@
   };
   // El resultado de UPnP llega unos segundos después de que el servidor esté listo.
   $effect(() => {
-    if (mode !== "host" || !active || local?.upnpStatus) return;
+    if (mode !== "host" || !active || (local?.upnpStatus && local.upnpStatus !== "checking")) return;
     const h = setInterval(load, 5000);
     return () => clearInterval(h);
   });
@@ -45,6 +46,11 @@
     if (r) fw = r;
     fwBusy = false;
   };
+  const recheck = async () => {
+    await run(() => api.recheckNetwork(inst.id));
+    await load();
+  };
+  const fwText = { allowed: "permitido", blocked: "bloqueado", unknown: "desconocido" };
   const ready = $derived(mode === "guest" ? info?.ready !== false : active && info?.ready === true);
 
   let probing = $state(false);
@@ -73,24 +79,40 @@
       {#if compact}<button class="ghost" onclick={() => (open = !open)}>{open ? "Ocultar" : "Cómo unirse"}</button>{/if}
     </div>
 
-    {#if mode === "host" && fw && fw.kind !== "none" && !fw.allowed}
-      <div class="notice small">
-        {#if fw.kind === "windows"}
-          El Firewall de Windows puede estar bloqueando las conexiones de tus amigos a Java.
-        {:else}
-          El firewall (firewalld) no permite los puertos UDP {fw.ports}: tus amigos no podrán entrar.
+    {#if mode === "host" && active}
+      <div class="diag">
+        <div class="small dim">Diagnóstico</div>
+        {#if fw && fw.kind !== "none"}
+          {#if fw.kind === "error"}
+            <div class="notice small">Firewall: no se pudo comprobar{fw.message ? ` (${fw.message})` : ""}.
+              <button onclick={allowFw} disabled={fwBusy}>Permitir en el Firewall</button></div>
+          {:else if fw.blocked}
+            <div class="notice bad small">Firewall: bloqueado por una regla de Windows. Al permitirlo se quitará esa regla de bloqueo (pide permisos de administrador).
+              <button onclick={allowFw} disabled={fwBusy}>Permitir en el Firewall</button></div>
+          {:else if !fw.allowed}
+            <div class="notice small">
+              {#if fw.kind === "windows"}El Firewall de Windows puede estar bloqueando las conexiones de tus amigos a Java.
+              {:else}El firewall (firewalld) no permite los puertos UDP {fw.ports}: tus amigos no podrán entrar.{/if}
+              <button onclick={allowFw} disabled={fwBusy}>{fw.kind === "windows" ? "Permitir en el Firewall" : "Abrir puertos"}</button>
+            </div>
+          {:else}
+            <p class="small okt">Firewall: permitido ✓</p>
+          {/if}
         {/if}
-        <button onclick={allowFw} disabled={fwBusy}>{fw.kind === "windows" ? "Permitir en el Firewall" : "Abrir puertos"}</button>
+        {#if !info.upnpStatus || info.upnpStatus === "checking"}
+          <p class="small dim"><span class="spin"></span> Comprobando router…</p>
+        {:else if info.cgnatSuspected}
+          <div class="notice bad small">Tu proveedor usa CGNAT: tus amigos no podrán conectarse directamente.</div>
+        {:else if info.upnpStatus === "ok"}
+          <p class="small okt">Router: puertos abiertos automáticamente ✓</p>
+        {:else}
+          <div class="notice small">Tu router no permite abrir puertos automáticamente (UPnP desactivado o sin respuesta): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
+        {/if}
+        <div><button class="ghost" onclick={recheck}>Volver a comprobar</button></div>
       </div>
     {/if}
-    {#if mode === "host" && active && info.upnpStatus}
-      {#if info.cgnatSuspected}
-        <div class="notice bad small">Tu proveedor usa CGNAT: tus amigos no podrán conectarse directamente.</div>
-      {:else if info.upnpStatus === "ok"}
-        <p class="small okt">Router: puertos abiertos automáticamente ✓</p>
-      {:else}
-        <div class="notice small">Tu router no permite abrir puertos automáticamente (UPnP desactivado): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
-      {/if}
+    {#if mode === "guest" && info.firewallStatus}
+      <p class="small dim">Firewall del anfitrión: {fwText[info.firewallStatus]}</p>
     {/if}
 
     {#if mode === "host" && info.upnpEnabled === false}
@@ -149,6 +171,9 @@
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .row .dim { min-width: 150px; }
   .steps { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--dim); }
+  .diag { display: grid; gap: 6px; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line-2); border-top-color: var(--dim); border-radius: 50%; animation: sp 0.8s linear infinite; vertical-align: -1px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
   .notice button { margin-left: 6px; }
   .badge { font-size: 10.5px; font-weight: 500; padding: 1px 8px; border-radius: 99px; margin-left: 8px; border: 1px solid var(--line-2); }
   .badge.ok, .okt { color: var(--ok); }

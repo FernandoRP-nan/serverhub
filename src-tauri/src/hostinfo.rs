@@ -42,6 +42,9 @@ pub struct HostInfo {
     /// Posible CGNAT / doble NAT: los amigos no podrán conectarse directamente.
     #[serde(default)]
     pub cgnat_suspected: bool,
+    /// Firewall del anfitrión: "allowed" | "blocked" | "unknown".
+    #[serde(default)]
+    pub firewall_status: Option<String>,
 }
 
 pub const STEAM_HINT: &str = "También puedes invitar desde Steam: Shift+Tab → amigos → Invitar a la partida.";
@@ -105,6 +108,7 @@ pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &st
         ready,
         upnp_status: up.as_ref().map(|u| u.status.clone()),
         gateway_external_ip: up.as_ref().and_then(|u| u.gateway_external_ip.clone()),
+        firewall_status: up.as_ref().and_then(|u| u.firewall.clone()),
         cgnat_suspected: up.map(|u| u.cgnat_suspected).unwrap_or(false),
     })
 }

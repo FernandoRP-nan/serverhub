@@ -247,7 +247,16 @@ impl ProcessManager {
         });
         if changed {
             let _ = self.app.emit("server-status", StatusEvent { id, status: st });
+            if st == ServerStatus::Running {
+                // Cualquier servidor que llegue a "listo" (también recuperados) pasa el diagnóstico de red.
+                crate::netdiag::spawn_session(self.app.clone(), id.to_string());
+            }
         }
+    }
+
+    /// Escribe una línea en la consola de la instancia (avisos de ServerHub).
+    pub fn log(&self, id: &str, line: &str) {
+        self.push_log(id, line);
     }
 
     fn push_log(&self, id: &str, line: &str) {

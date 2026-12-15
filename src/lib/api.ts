@@ -70,6 +70,7 @@ export const api = {
   cloudRemoveMember: (id: string, deviceId: string) => invoke<void>("cloud_remove_member", { id, deviceId }),
   cloudForceRelease: (id: string) => invoke<void>("cloud_force_release", { id }),
   getFirewallStatus: (id: string) => invoke<FirewallStatus>("get_firewall_status", { id }),
+  recheckNetwork: (id: string) => invoke<void>("recheck_network", { id }),
   allowFirewall: (id: string) => invoke<FirewallStatus>("allow_firewall", { id }),
   probeConnection: (host: string | null, lanIp: string | null, port: number) =>
     invoke<ProbeResult>("probe_connection", { host, lanIp, port }),

@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.3.3
+- El diagnóstico de red está siempre visible en la tarjeta del anfitrión, con los apartados «Firewall» y «Router».
+- Detecta y elimina las reglas de Windows que bloquean Java, que impedían que los amigos entraran.
+- La comprobación del router usa límites de tiempo y tiene el botón «Volver a comprobar».
+- El resultado de la comprobación de red también se escribe en la consola.
+- Corrige que el estado del router desapareciera.
+
 ## 0.3.2
 - Diagnóstico de conexión del anfitrión: aviso y botón «Permitir en el Firewall» (Windows) o para abrir los puertos en firewalld (Linux), con permisos de administrador solo al pulsar.
 - UPnP propio: ServerHub abre los puertos UDP en el router mientras el servidor corre y avisa si el router no lo permite o si el proveedor usa CGNAT.
