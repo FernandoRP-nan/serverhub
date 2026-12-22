@@ -213,7 +213,7 @@ pub fn merge(local: Vec<Session>, remote: Vec<Session>) -> Vec<Session> {
         }
     }
     let mut v: Vec<Session> = map.into_values().collect();
-    v.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    v.sort_by_key(|s| std::cmp::Reverse(s.started_at));
     v.truncate(MAX_SESSIONS);
     v
 }
@@ -490,7 +490,7 @@ async fn tick(app: &AppHandle) {
         for s in l.active.values_mut() {
             s.last_seen = now;
         }
-        (l.active.clone(), l.ticks % PUSH_EVERY_TICKS == 0)
+        (l.active.clone(), l.ticks.is_multiple_of(PUSH_EVERY_TICKS))
     };
     for (id, s) in snap {
         upsert(&id, &s);
