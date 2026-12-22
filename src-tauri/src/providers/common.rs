@@ -157,14 +157,6 @@ pub fn copy_dir_except(src: &Path, dst: &Path, skip: &[&str]) -> std::io::Result
     Ok(())
 }
 
-pub fn parse_bool(v: &str) -> Option<bool> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

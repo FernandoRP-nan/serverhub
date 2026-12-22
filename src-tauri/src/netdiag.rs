@@ -1,11 +1,12 @@
-//! Diagnóstico de red del anfitrión. El estado del router sale del propio log de Project Zomboid
-//! (él abre los puertos por UPnP); ServerHub solo consulta al router (igd-next, por la interfaz de la
-//! ruta por defecto) la IP externa para detectar CGNAT / doble router. No abre puertos por su cuenta.
+//! Diagnóstico de red del anfitrión. En Project Zomboid el estado del router sale de su propio log
+//! (él abre los puertos por UPnP). En el resto de juegos (Minecraft, Terraria…) los puertos los abre
+//! ServerHub por UPnP (igd-next) y los renueva mientras el servidor corre. En ambos casos se consulta
+//! al router (por la interfaz de la ruta por defecto) la IP externa para detectar CGNAT / doble router.
 
 use crate::commands::AppState;
 use crate::process::ServerStatus;
 use igd_next::aio::tokio::search_gateway;
-use igd_next::SearchOptions;
+use igd_next::{PortMappingProtocol, SearchOptions};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
@@ -34,6 +35,10 @@ pub struct UpnpState {
 static STATE: Mutex<Option<HashMap<String, UpnpState>>> = Mutex::new(None);
 static SESSIONS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static RECHECK: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Resultado de la apertura de puertos hecha por ServerHub (juegos que no son Project Zomboid).
+/// Servidores cuyos puertos gestiona ServerHub (no Project Zomboid) con sesión activa.
+static OWNERS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static OWN: Mutex<Option<HashMap<String, OwnUpnp>>> = Mutex::new(None);
 static UPNP_LOG: Mutex<Option<HashMap<String, UpnpLog>>> = Mutex::new(None);
 
 pub fn get(id: &str) -> Option<UpnpState> {
@@ -59,6 +64,107 @@ fn modify(id: &str, f: impl FnOnce(&mut UpnpState)) {
 /// Estado inicial al empezar a comprobar (conserva lo del firewall si ya se sabía).
 pub fn checking(firewall: Option<String>) -> UpnpState {
     UpnpState { status: "checking".into(), firewall, ..Default::default() }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnUpnp {
+    Ok,
+    Failed(String),
+}
+
+fn own_of(id: &str) -> Option<OwnUpnp> {
+    OWN.lock().unwrap().as_ref().and_then(|m| m.get(id).cloned())
+}
+fn set_own(id: &str, v: Option<OwnUpnp>) {
+    let mut g = OWN.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    match v {
+        Some(v) => {
+            m.insert(id.to_string(), v);
+        }
+        None => {
+            m.remove(id);
+        }
+    }
+}
+
+/// Estado del router cuando ServerHub abre los puertos él mismo.
+pub fn own_router_status(disabled: bool, own: Option<&OwnUpnp>, session: Option<&str>) -> String {
+    if disabled {
+        return "disabled".into();
+    }
+    match own {
+        Some(OwnUpnp::Ok) => "ok".into(),
+        Some(OwnUpnp::Failed(_)) => "failed".into(),
+        None => match session {
+            Some("unknown") => "unknown".into(),
+            _ => "checking".into(),
+        },
+    }
+}
+
+/// Puertos (número, es TCP) que ServerHub abre en el router para este servidor.
+pub fn mapping_ports(proto_tcp: bool, port: u16, udp_port: u16) -> Vec<(u16, bool)> {
+    let mut v = Vec::new();
+    if port != 0 {
+        v.push((port, proto_tcp));
+    }
+    if udp_port != 0 && !(udp_port == port && !proto_tcp) {
+        v.push((udp_port, false));
+    }
+    v
+}
+
+const LEASE_SECS: u32 = 3600;
+const RENEW_EVERY: Duration = Duration::from_secs(1200);
+
+async fn gateway_for_mapping() -> Result<igd_next::aio::Gateway<igd_next::aio::tokio::Tokio>, String> {
+    let mut opts = SearchOptions::default();
+    if let Some(b) = crate::hostinfo::primary_ip() {
+        opts.bind_addr = SocketAddr::new(IpAddr::V4(b), 0);
+    }
+    opts.timeout = Some(DISCOVER_TIMEOUT);
+    opts.single_search_timeout = Some(DISCOVER_TIMEOUT);
+    match tokio::time::timeout(DISCOVER_TIMEOUT + Duration::from_millis(500), search_gateway(opts)).await {
+        Ok(Ok(g)) => Ok(g),
+        _ => Err("el router no respondió a UPnP (¿está desactivado en el router?)".into()),
+    }
+}
+
+/// Abre (o renueva) los puertos en el router. `Err` = texto listo para mostrar.
+async fn map_ports(ports: &[(u16, bool)], desc: &str) -> Result<(), String> {
+    let local = crate::hostinfo::primary_ip().ok_or("no se pudo saber tu IP local")?;
+    let gw = gateway_for_mapping().await?;
+    for (p, tcp) in ports {
+        let proto = if *tcp { PortMappingProtocol::TCP } else { PortMappingProtocol::UDP };
+        bounded(EXT_IP_TIMEOUT, gw.add_port(proto, *p, SocketAddr::new(IpAddr::V4(local), *p), LEASE_SECS, desc))
+            .await
+            .map_err(|e| format!("el router rechazó abrir el puerto {p}: {e}"))?;
+    }
+    Ok(())
+}
+
+async fn unmap_ports(ports: &[(u16, bool)]) {
+    if let Ok(gw) = gateway_for_mapping().await {
+        for (p, tcp) in ports {
+            let proto = if *tcp { PortMappingProtocol::TCP } else { PortMappingProtocol::UDP };
+            let _ = bounded(EXT_IP_TIMEOUT, gw.remove_port(proto, *p)).await;
+        }
+    }
+}
+
+/// (puertos a abrir, ¿desactivado por el usuario?, ¿lo abre ServerHub?, nombre)
+fn own_plan(app: &AppHandle, id: &str) -> (Vec<(u16, bool)>, bool, bool, String) {
+    let s = app.state::<AppState>();
+    s.store
+        .read(|c| {
+            let inst = c.instance(id).ok()?;
+            let p = s.registry.get(&inst.provider).ok()?;
+            let ci = p.connection_info(inst)?;
+            let tcp = p.protocol() == crate::providers::Protocol::Tcp;
+            Some((mapping_ports(tcp, ci.port, ci.udp_port), inst.upnp_off, inst.provider != "zomboid", format!("ServerHub {}", inst.name)))
+        })
+        .unwrap_or_default()
 }
 
 // ---------- el router según el log de Project Zomboid ----------
@@ -149,6 +255,12 @@ pub fn router_status(upnp_ini: Option<bool>, log: &UpnpLog, session: Option<&str
 /// Lo que ven la tarjeta y `host_info`.
 pub fn effective_router_status(id: &str, upnp_ini: Option<bool>) -> String {
     let st = get(id);
+    if let Some(own) = own_of(id) {
+        return own_router_status(upnp_ini == Some(false), Some(&own), st.as_ref().map(|s| s.status.as_str()));
+    }
+    if st.is_some() && OWNERS.lock().unwrap().as_ref().map(|s| s.contains(id)).unwrap_or(false) {
+        return own_router_status(upnp_ini == Some(false), None, st.as_ref().map(|s| s.status.as_str()));
+    }
     let settled = st.as_ref().map(|s| s.status != "checking").unwrap_or(false);
     router_status(upnp_ini, &log_of(id), st.as_ref().map(|s| s.status.as_str()), settled)
 }
@@ -192,10 +304,13 @@ pub fn classify_nat(gateway_external: Option<IpAddr>, public_ip: Option<&str>) -
 }
 
 /// Líneas para la consola de la instancia con el resultado del router.
-pub fn router_log_lines(ports: &[u16], status: &str, error: Option<&str>, st: &UpnpState) -> Vec<String> {
+pub fn router_log_lines(ports: &[u16], status: &str, error: Option<&str>, st: &UpnpState, game_does_it: bool) -> Vec<String> {
     let list = crate::firewall::port_list(ports);
     let mut v = vec![match status {
+        "ok" if !game_does_it => format!("[ServerHub] Router (UPnP): ServerHub abrió los puertos {list} ✓"),
         "ok" => format!("[ServerHub] Router (UPnP): el juego abrió los puertos {list} ✓"),
+        "disabled" if !game_does_it => "[ServerHub] Router (UPnP): desactivado para este servidor; abre los puertos a mano".to_string(),
+        "unknown" if !game_does_it => "[ServerHub] Router (UPnP): sin respuesta del router (¿UPnP desactivado en el router?)".to_string(),
         "failed" => format!("[ServerHub] Router (UPnP): falló: {}", error.unwrap_or("error desconocido")),
         "disabled" => "[ServerHub] Router (UPnP): desactivado en el servidor (UPnP=false); abre los puertos a mano".to_string(),
         _ => "[ServerHub] Router (UPnP): sin información del juego (¿UPnP sin respuesta del router?)".to_string(),
@@ -255,6 +370,8 @@ pub fn spawn_session(app: AppHandle, id: String) {
     tauri::async_runtime::spawn(async move {
         session(&app, &id).await;
         set(&id, None);
+        set_own(&id, None);
+        OWNERS.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id);
         RECHECK.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id);
         SESSIONS.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id);
     });
@@ -340,30 +457,52 @@ async fn session(app: &AppHandle, id: &str) {
     }
     // Solo Project Zomboid cuenta en su registro cómo le fue con UPnP; los demás juegos no.
     let reads_log = app.state::<AppState>().store.read(|c| c.instance(id).map(|i| i.provider == "zomboid").unwrap_or(false));
+    let (map_list, upnp_disabled, _, desc) = own_plan(app, id);
+    let mut mapped = false;
+    if !reads_log {
+        OWNERS.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.to_string());
+    }
     loop {
         let fw = get(id).and_then(|s| s.firewall);
         set(id, Some(checking(fw)));
         tauri::async_runtime::spawn(firewall_task(app.clone(), id.to_string()));
         // El juego cuenta cómo le fue con el router poco después de arrancar.
         let nat = probe_nat(get(id).and_then(|s| s.firewall)).await;
+        if !reads_log && !upnp_disabled && !map_list.is_empty() {
+            match map_ports(&map_list, &desc).await {
+                Ok(()) => {
+                    mapped = true;
+                    set_own(id, Some(OwnUpnp::Ok));
+                }
+                Err(e) => set_own(id, Some(OwnUpnp::Failed(e))),
+            }
+        }
         let mut waited = 0;
         while reads_log && waited < LOG_GRACE_SECS && log_of(id).verdict().is_none() && upnp_ini != Some(false) && status().is_active() {
             tokio::time::sleep(Duration::from_secs(1)).await;
             waited += 1;
         }
         let log = log_of(id);
-        let rs = router_status(upnp_ini, &log, None, true);
-        let err = match log.final_verdict() {
-            Some(RouterVerdict::Failed(e)) => Some(e),
-            _ => None,
+        let (rs, err) = if reads_log {
+            let rs = router_status(upnp_ini, &log, None, true);
+            let err = match log.final_verdict() {
+                Some(RouterVerdict::Failed(e)) => Some(e),
+                _ => None,
+            };
+            (rs, err)
+        } else {
+            let own = own_of(id);
+            let err = match &own {
+                Some(OwnUpnp::Failed(e)) => Some(e.clone()),
+                _ => None,
+            };
+            (own_router_status(upnp_disabled, own.as_ref(), None).replace("checking", "unknown"), err)
         };
         let mut st = nat;
         st.status = if rs == "unknown" || rs == "checking" { "unknown".into() } else { "settled".into() };
         st.error = err.clone();
-        if reads_log {
-            for l in router_log_lines(&ports, &rs, err.as_deref(), &st) {
-                app.state::<AppState>().procs.log(id, &l);
-            }
+        for l in router_log_lines(&ports, &rs, err.as_deref(), &st, reads_log) {
+            app.state::<AppState>().procs.log(id, &l);
         }
         // Conserva el firewall que haya llegado mientras tanto.
         modify(id, |s| {
@@ -373,9 +512,19 @@ async fn session(app: &AppHandle, id: &str) {
         });
         publish(app, id).await;
         // Espera a "volver a comprobar" o a que el servidor se detenga.
+        let mut last_map = std::time::Instant::now();
         let rechecked = loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            if mapped && last_map.elapsed() >= RENEW_EVERY {
+                last_map = std::time::Instant::now();
+                if let Err(e) = map_ports(&map_list, &desc).await {
+                    set_own(id, Some(OwnUpnp::Failed(e)));
+                }
+            }
             if !status().is_active() {
+                if mapped {
+                    unmap_ports(&map_list).await;
+                }
                 break false;
             }
             if RECHECK.lock().unwrap().get_or_insert_with(HashSet::new).remove(id) {
@@ -470,14 +619,28 @@ mod tests {
     }
 
     #[test]
+    fn own_upnp_status_and_ports() {
+        assert_eq!(own_router_status(true, None, None), "disabled");
+        assert_eq!(own_router_status(false, Some(&OwnUpnp::Ok), None), "ok");
+        assert_eq!(own_router_status(false, Some(&OwnUpnp::Failed("x".into())), None), "failed");
+        assert_eq!(own_router_status(false, None, Some("settled")), "checking");
+        assert_eq!(own_router_status(false, None, Some("unknown")), "unknown");
+        assert_eq!(mapping_ports(true, 25565, 0), vec![(25565, true)]);
+        assert_eq!(mapping_ports(true, 25565, 19132), vec![(25565, true), (19132, false)]);
+        assert_eq!(mapping_ports(false, 19132, 19132), vec![(19132, false)]);
+        let st = UpnpState::default();
+        assert_eq!(router_log_lines(&[25565], "ok", None, &st, false)[0], "[ServerHub] Router (UPnP): ServerHub abrió los puertos 25565 ✓");
+    }
+
+    #[test]
     fn log_lines() {
         let st = UpnpState::default();
-        let ok = router_log_lines(&[16271, 16272], "ok", None, &st);
+        let ok = router_log_lines(&[16271, 16272], "ok", None, &st, true);
         assert_eq!(ok, vec!["[ServerHub] Router (UPnP): el juego abrió los puertos 16271-16272 ✓"]);
-        assert_eq!(router_log_lines(&[1], "failed", Some("x"), &st), vec!["[ServerHub] Router (UPnP): falló: x"]);
+        assert_eq!(router_log_lines(&[1], "failed", Some("x"), &st, true), vec!["[ServerHub] Router (UPnP): falló: x"]);
         let cg = UpnpState { cgnat_suspected: true, gateway_external_ip: Some("10.0.0.1".into()), ..Default::default() };
-        assert!(router_log_lines(&[1], "ok", None, &cg)[1].starts_with("[ServerHub] CGNAT sospechado"));
+        assert!(router_log_lines(&[1], "ok", None, &cg, true)[1].starts_with("[ServerHub] CGNAT sospechado"));
         let dr = UpnpState { double_router_suspected: true, gateway_external_ip: Some("1.1.1.1".into()), public_ip: Some("2.2.2.2".into()), ..Default::default() };
-        assert_eq!(router_log_lines(&[1], "ok", None, &dr)[1], "[ServerHub] Doble router posible: router 1.1.1.1 vs pública 2.2.2.2");
+        assert_eq!(router_log_lines(&[1], "ok", None, &dr, true)[1], "[ServerHub] Doble router posible: router 1.1.1.1 vs pública 2.2.2.2");
     }
 }

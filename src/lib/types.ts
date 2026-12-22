@@ -78,6 +78,8 @@ export interface InstancePatch {
   extraArgs?: string[];
   /** GB para este PC; 0 = automática. */
   memoryGb?: number;
+  /** ServerHub abre los puertos por UPnP (juegos que no son Project Zomboid). */
+  autoUpnp?: boolean;
 }
 
 export interface ConfigFile {

@@ -136,8 +136,8 @@ impl PlayitApi {
         Ok(parse_tunnels(&d))
     }
 
-    pub async fn create_tunnel(&self, agent_id: &str, name: &str) -> Result<String, ApiErr> {
-        created_id(&self.call("/tunnels/create", create_body(agent_id, name)).await?)
+    pub async fn create_tunnel(&self, agent_id: &str, name: &str, proto: &str, count: u16) -> Result<String, ApiErr> {
+        created_id(&self.call("/tunnels/create", create_body(agent_id, name, proto, count)).await?)
     }
 
     /// Apunta el origen del túnel a `agent_id` (`ReqTunnelsUpdate` de playit-agent).
@@ -177,13 +177,13 @@ pub fn parse_secret(d: &Value) -> Option<String> {
 /// actual exige para túneles sin tipo; comprobado contra la API real). `/v1/tunnels/create` rechaza el cuerpo
 /// con «failed to parse body». Dos puertos UDP consecutivos hacia 127.0.0.1 del PC con el agente; sin
 /// `local_port`, el agente reenvía a la misma cifra del puerto público (y +1 para el segundo).
-pub fn create_body(agent_id: &str, name: &str) -> Value {
+pub fn create_body(agent_id: &str, name: &str, proto: &str, count: u16) -> Value {
     json!({
         "name": name,
         "tunnel_type": null,
         "tunnel_description": "ServerHub",
-        "port_type": "udp",
-        "port_count": 2,
+        "port_type": proto,
+        "port_count": count,
         "origin": {"type": "agent", "data": {"agent_id": agent_id, "local_ip": "127.0.0.1", "local_port": null}},
         "enabled": true,
         "alloc": null,
@@ -295,13 +295,15 @@ mod tests {
                 "enabled":true,"alloc":null,"firewall_id":null,"proxy_protocol":null}"#,
         )
         .unwrap();
-        assert_eq!(create_body("6f1d1c0e-0000-4000-8000-000000000001", "serverhub-g1"), create);
+        assert_eq!(create_body("6f1d1c0e-0000-4000-8000-000000000001", "serverhub-g1", "udp", 2), create);
+        let tcp = create_body("a", "n", "tcp", 1);
+        assert_eq!((tcp["port_type"].as_str(), tcp["port_count"].as_u64()), (Some("tcp"), Some(1)));
         assert_eq!(json!({}), serde_json::from_str::<Value>("{}").unwrap()); // ReqAgentsRundataV1 / ReqTunnelsListV1 son structs vacíos
     }
 
     #[test]
     fn create_body_shape() {
-        let b = create_body("agent-1", "serverhub-g1");
+        let b = create_body("agent-1", "serverhub-g1", "udp", 2);
         assert_eq!((b["port_type"].as_str(), b["port_count"].as_u64()), (Some("udp"), Some(2)));
         assert_eq!(b["origin"]["type"], "agent");
         assert_eq!(b["origin"]["data"]["agent_id"], "agent-1");

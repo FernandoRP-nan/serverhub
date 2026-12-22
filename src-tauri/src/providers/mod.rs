@@ -99,6 +99,13 @@ pub enum Protocol {
     Tcp,
 }
 
+/// Túnel de playit: protocolo y cuántos puertos consecutivos usa el juego.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TunnelSpec {
+    pub proto: Protocol,
+    pub count: u16,
+}
+
 impl Protocol {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -122,9 +129,17 @@ pub trait GameProvider: Send + Sync {
     fn uses_memory(&self) -> bool {
         true
     }
-    /// ¿Puede usar el túnel de playit.gg (solo UDP por ahora)?
+    /// Forma del túnel de playit.gg que necesita el juego (`None` = no admite túnel).
+    fn tunnel_spec(&self) -> Option<TunnelSpec> {
+        None
+    }
+    /// ¿Puede usar el túnel de playit.gg?
     fn supports_tunnel(&self) -> bool {
-        true
+        self.tunnel_spec().is_some()
+    }
+    /// Ajustes del servidor que deben valer el puerto público `port` del túnel (`clave -> valor`).
+    fn tunnel_port_values(&self, _port: u16) -> HashMap<String, String> {
+        HashMap::new()
     }
     /// ¿Tiene contraseña de administrador (la que se pasa al arrancar)?
     fn uses_admin_password(&self) -> bool {

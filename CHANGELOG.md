@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.7.0
+- **Túnel de playit.gg para todos los juegos:** ahora también con Minecraft (Java), Minecraft (Bedrock) y Terraria, no solo Project Zomboid. Cada juego crea el túnel que necesita (TCP o UDP) y ajusta su puerto al público. En Java + Bedrock el túnel cubre a los jugadores de Java; Bedrock sigue necesitando puertos abiertos.
+- **Diagnóstico del router para todos los juegos:** en Minecraft y Terraria, ServerHub abre los puertos por UPnP él mismo (y los renueva mientras el servidor corre; los cierra al detenerlo) y lo muestra en el diagnóstico y la consola, junto con la detección de CGNAT / doble router. Se puede desactivar por servidor.
 ## 0.6.0
 - **Más juegos:** además de Project Zomboid, ServerHub gestiona servidores de **Minecraft: Java**, **Minecraft: Bedrock** y **Terraria**. Se crean desde «Nuevo servidor» eligiendo el juego y el tipo.
 - **Minecraft: Java** en cuatro variantes: Vanilla (última versión), Vanilla (instantánea), Paper (plugins) y **Java + Bedrock** (Paper con Geyser y Floodgate, para que jugadores de Java y de Bedrock entren al mismo mundo). Si falta Java, se descarga solo (Temurin). Al crearlo se acepta el EULA de Minecraft.
@@ -9,7 +12,6 @@
 - Editor visual de ajustes, consola, memoria (Java), clonar, historial de sesiones con jugadores, apagado por inactividad y aviso dentro del juego (`say`) también para los juegos nuevos.
 - **Modo amigos** (Nube y Syncthing) con los juegos nuevos: se sincroniza el mundo y la configuración (y los datos de Geyser/Floodgate), nunca los programas ni los registros.
 - Firewall con reglas TCP además de UDP. La tarjeta «Cómo unirse» explica cómo entrar a cada juego.
-- Pendiente para estos juegos: el túnel de playit.gg (solo Project Zomboid por ahora) y el diagnóstico de UPnP del router.
 
 ## 0.5.0
 - **Registro por sesión:** cada vez que se enciende el servidor se guarda su consola aparte; desde «Historial» se puede ver o borrar cada registro (o todos). Se conservan los últimos 20 por servidor (configurable, 1–200) y los más antiguos se borran solos.

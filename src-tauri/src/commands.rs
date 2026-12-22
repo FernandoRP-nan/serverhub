@@ -81,6 +81,8 @@ pub struct InstancePatch {
     pub extra_args: Option<Vec<String>>,
     /// Memoria del servidor en GB para este PC; 0 = automática.
     pub memory_gb: Option<u32>,
+    /// ServerHub abre los puertos por UPnP (juegos distintos de Project Zomboid).
+    pub auto_upnp: Option<bool>,
 }
 
 // ---------- helpers ----------
@@ -312,6 +314,7 @@ pub fn create_instance(
                 auto_update_on_start: true,
                 extra_args: vec![],
                 memory_gb: None,
+                upnp_off: false,
                 created_at: chrono::Utc::now(),
                 shared: None,
             };
@@ -421,6 +424,9 @@ pub fn update_instance_settings(s: State<'_, AppState>, id: String, patch: Insta
         }
         if let Some(v) = patch.memory_gb {
             i.memory_gb = if v == 0 { None } else { Some(v) };
+        }
+        if let Some(v) = patch.auto_upnp {
+            i.upnp_off = !v;
         }
         Ok(())
     })

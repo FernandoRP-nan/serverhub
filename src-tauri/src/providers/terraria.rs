@@ -29,7 +29,6 @@ const METAS: &[Meta] = &[
     ("secure", "players", "Protección anti-trampas", "1 = activada."),
     ("npcstream", "players", "Frames de reducción de «lag» de NPC", ""),
     ("port", "net", "Puerto (TCP)", "Puerto de conexión de los jugadores."),
-    ("upnp", "net", "UPnP (abrir puertos solo)", "1 = intenta abrir el puerto en tu router."),
     ("priority", "net", "Prioridad del proceso", ""),
 ];
 
@@ -52,7 +51,7 @@ impl Terraria {
             udp_port: 0,
             password: ini::get(content, "password").unwrap_or_default(),
             public_name: ini::get(content, "motd").filter(|m| !m.is_empty()).or_else(|| ini::get(content, "worldname")).unwrap_or_default(),
-            upnp: ini::get(content, "upnp").and_then(|v| parse_bool(&v)),
+            upnp: None,
         }
     }
 }
@@ -89,8 +88,11 @@ impl GameProvider for Terraria {
     fn uses_memory(&self) -> bool {
         false
     }
-    fn supports_tunnel(&self) -> bool {
-        false
+    fn tunnel_spec(&self) -> Option<TunnelSpec> {
+        Some(TunnelSpec { proto: Protocol::Tcp, count: 1 })
+    }
+    fn tunnel_port_values(&self, port: u16) -> HashMap<String, String> {
+        HashMap::from([("port".to_string(), port.to_string())])
     }
     fn join_hint(&self) -> &'static str {
         "En Terraria: Multijugador → Unirse por IP → escribe la dirección, el puerto y la contraseña. Con tModLoader, los jugadores necesitan los mismos mods."
@@ -182,7 +184,6 @@ impl GameProvider for Terraria {
             s("password", "Contraseña del servidor", Password, "Vacía = sin contraseña."),
             s("maxplayers", "Jugadores máximos", Number, "Número máximo de jugadores conectados."),
             s("port", "Puerto (TCP)", Number, "Puerto de conexión de los jugadores."),
-            s("upnp", "UPnP (abrir puertos solo)", Text, "1 = intenta abrir el puerto en tu router; 0 = no."),
         ]
     }
 
@@ -303,7 +304,7 @@ mod tests {
     #[test]
     fn connection() {
         let c = Terraria::parse_connection("port=7800\npassword=abc\nmotd=Hola\nupnp=1\n");
-        assert_eq!((c.port, c.password.as_str(), c.public_name.as_str(), c.upnp), (7800, "abc", "Hola", Some(true)));
+        assert_eq!((c.port, c.password.as_str(), c.public_name.as_str(), c.upnp), (7800, "abc", "Hola", None));
         let d = Terraria::parse_connection("worldname=Mundo\n");
         assert_eq!((d.port, d.public_name.as_str(), d.upnp), (7777, "Mundo", None));
     }
@@ -312,7 +313,7 @@ mod tests {
         ServerInstance {
             id: "x".into(), name: n.into(), provider: "terraria".into(), installation_id: "i".into(), server_name: n.into(),
             data_dir: dir.to_path_buf(), admin_password: "pw".into(), auto_update_on_start: false, extra_args: vec![],
-            memory_gb: None, created_at: chrono::Utc::now(), shared: None,
+            memory_gb: None, upnp_off: false, created_at: chrono::Utc::now(), shared: None,
         }
     }
 

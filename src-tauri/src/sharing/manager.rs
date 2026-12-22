@@ -841,6 +841,7 @@ impl SyncManager {
                 auto_update_on_start: true,
                 extra_args: vec![],
                 memory_gb: None,
+                upnp_off: false,
                 created_at: Utc::now(),
                 shared: Some(SharedInfo {
                     group_id: inv.group_id.clone(),
