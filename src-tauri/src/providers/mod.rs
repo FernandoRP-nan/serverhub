@@ -1,4 +1,8 @@
+pub mod bedrock;
+pub mod common;
 pub mod ini;
+pub mod minecraft;
+pub mod terraria;
 pub mod zomboid;
 
 use crate::models::{Installation, ServerInstance};
@@ -87,8 +91,57 @@ pub struct ConnectionInfo {
     pub upnp: Option<bool>,
 }
 
+/// Protocolo de red de los puertos del juego (para el firewall).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Protocol {
+    Udp,
+    Tcp,
+}
+
+impl Protocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Protocol::Udp => "udp",
+            Protocol::Tcp => "tcp",
+        }
+    }
+}
+
 pub trait GameProvider: Send + Sync {
     fn id(&self) -> &'static str;
+    /// Nombre de la carpeta de datos de una instancia nueva (`instances/<id>/<nombre>`).
+    fn data_dir_name(&self) -> &'static str {
+        "Zomboid"
+    }
+    /// Protocolo de los puertos que abre el servidor.
+    fn protocol(&self) -> Protocol {
+        Protocol::Udp
+    }
+    /// ¿El servidor es de Java con memoria configurable (-Xmx)?
+    fn uses_memory(&self) -> bool {
+        true
+    }
+    /// ¿Puede usar el túnel de playit.gg (solo UDP por ahora)?
+    fn supports_tunnel(&self) -> bool {
+        true
+    }
+    /// ¿Tiene contraseña de administrador (la que se pasa al arrancar)?
+    fn uses_admin_password(&self) -> bool {
+        true
+    }
+    /// ¿Hay que aceptar un EULA al crear el servidor?
+    fn needs_eula(&self) -> bool {
+        false
+    }
+    /// Rama que se usa si no se elige ninguna.
+    fn default_branch(&self) -> &'static str {
+        "public"
+    }
+    /// Frase para la tarjeta «Cómo unirse» (cómo entra el jugador).
+    fn join_hint(&self) -> &'static str {
+        ""
+    }
     fn display_name(&self) -> &'static str;
     fn steam_app_id(&self) -> Option<u32>;
     fn known_branches(&self) -> Vec<BranchInfo>;
@@ -165,7 +218,12 @@ pub struct Registry {
 impl Registry {
     pub fn new() -> Self {
         Registry {
-            providers: vec![Box::new(zomboid::Zomboid)],
+            providers: vec![
+                Box::new(zomboid::Zomboid),
+                Box::new(minecraft::Minecraft),
+                Box::new(bedrock::Bedrock),
+                Box::new(terraria::Terraria),
+            ],
         }
     }
     pub fn get(&self, id: &str) -> Result<&dyn GameProvider, String> {

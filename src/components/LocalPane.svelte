@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { run, refreshOne } from "../lib/store.svelte";
+  import { run, refreshOne, providerOf } from "../lib/store.svelte";
   import type { InstanceInfo } from "../lib/types";
 
   let { inst, locked, count = $bindable(0) }: { inst: InstanceInfo; locked: boolean; count?: number } = $props();
@@ -14,6 +14,7 @@
   // svelte-ignore state_referenced_locally
   let mem = $state(inst.memoryGb ?? 0);
   let showAdmin = $state(false);
+  const prov = $derived(providerOf(inst));
 
   const memOptions = $derived(Array.from({ length: Math.max(1, Math.min(inst.totalRamGb, 64)) }, (_, i) => i + 1));
   const memEffective = $derived(mem > 0 ? mem : inst.autoMemoryGb);
@@ -54,6 +55,7 @@
   <div class="head"><h2>Esta PC</h2><span class="badge">solo en esta PC</span></div>
 
   <div class="rows">
+    {#if prov?.usesAdminPassword}
     <div class="r">
       <div class="l">Contraseña de administrador</div>
       <div class="c">
@@ -68,6 +70,8 @@
       </div>
     </div>
 
+    {/if}
+
     <div class="r">
       <div class="l">Actualizar al iniciar</div>
       <div class="c">
@@ -75,6 +79,7 @@
       </div>
     </div>
 
+    {#if prov?.usesMemory}
     <div class="r">
       <div class="l">Memoria del servidor<div class="sub">de {inst.totalRamGb} GB</div></div>
       <div class="c">
@@ -86,8 +91,10 @@
       </div>
     </div>
 
+    {/if}
+
     <div class="r">
-      <div class="l">Argumentos extra<div class="sub">La memoria (-Xmx/-Xms) se ignora aquí</div></div>
+      <div class="l">Argumentos extra<div class="sub">{prov?.usesMemory ? "La memoria (-Xmx/-Xms) se ignora aquí" : "Se pasan al programa del servidor"}</div></div>
       <div class="c"><input type="text" class="mono" disabled={locked} bind:value={extra} placeholder="-debug" /></div>
     </div>
   </div>

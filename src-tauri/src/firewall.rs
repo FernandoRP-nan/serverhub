@@ -247,10 +247,19 @@ pub fn netsh_show_args(name: &str) -> Vec<String> {
 }
 
 /// Las dos órdenes netsh (programa y puertos UDP) como una sola línea para `cmd /c`.
+#[cfg(test)]
 pub fn netsh_add_line(name: &str, program: &str, ports: &str) -> String {
+    netsh_add_line2(name, program, ports, "")
+}
+
+/// Igual, con puertos TCP además de los UDP (Minecraft Java, Terraria).
+pub fn netsh_add_line2(name: &str, program: &str, ports: &str, tcp: &str) -> String {
     let mut s = format!("netsh advfirewall firewall delete rule name=\"{name}\" & ");
     if !ports.is_empty() {
         s.push_str(&format!("netsh advfirewall firewall delete rule name=\"{name} UDP\" & "));
+    }
+    if !tcp.is_empty() {
+        s.push_str(&format!("netsh advfirewall firewall delete rule name=\"{name} TCP\" & "));
     }
     s.push_str(&format!(
         "netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow program=\"{program}\" enable=yes profile=any"
@@ -258,6 +267,11 @@ pub fn netsh_add_line(name: &str, program: &str, ports: &str) -> String {
     if !ports.is_empty() {
         s.push_str(&format!(
             " & netsh advfirewall firewall add rule name=\"{name} UDP\" dir=in action=allow protocol=UDP localport={ports} enable=yes profile=any"
+        ));
+    }
+    if !tcp.is_empty() {
+        s.push_str(&format!(
+            " & netsh advfirewall firewall add rule name=\"{name} TCP\" dir=in action=allow protocol=TCP localport={tcp} enable=yes profile=any"
         ));
     }
     s
@@ -269,11 +283,16 @@ pub fn cmd_step(line: &str) -> String {
 }
 
 /// Script elevado: quita las reglas de BLOQUEO de entrada de ese programa y añade las nuestras.
+#[cfg(test)]
 pub fn inner_allow_script(name: &str, program: &str, ports: &str) -> String {
+    inner_allow_script2(name, program, ports, "")
+}
+
+pub fn inner_allow_script2(name: &str, program: &str, ports: &str, tcp: &str) -> String {
     format!(
         "$ErrorActionPreference='SilentlyContinue'\nGet-NetFirewallApplicationFilter -Program {} | Get-NetFirewallRule | Where-Object {{ $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' }} | Remove-NetFirewallRule\n{}",
         ps_quote(program),
-        cmd_step(&netsh_add_line(name, program, ports))
+        cmd_step(&netsh_add_line2(name, program, ports, tcp))
     )
 }
 
@@ -292,8 +311,17 @@ pub fn encode_ps(script: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+#[cfg(test)]
 pub fn pkexec_script(ports: &[u16]) -> String {
-    let adds: Vec<String> = ports.iter().map(|p| format!("--add-port={p}/udp")).collect();
+    pkexec_script2(ports, &[])
+}
+
+pub fn pkexec_script2(ports: &[u16], tcp: &[u16]) -> String {
+    let adds: Vec<String> = ports
+        .iter()
+        .map(|p| format!("--add-port={p}/udp"))
+        .chain(tcp.iter().map(|p| format!("--add-port={p}/tcp")))
+        .collect();
     format!("firewall-cmd --permanent {} && firewall-cmd --reload", adds.join(" "))
 }
 
@@ -318,8 +346,8 @@ async fn run(_prog: &str, _args: &[String]) -> Option<(bool, String)> {
     None
 }
 
-pub async fn check(install_id: &str, program: &str, ports: &[u16]) -> FirewallStatus {
-    let list = port_list(ports);
+pub async fn check(install_id: &str, program: &str, ports: &[u16], tcp: &[u16]) -> FirewallStatus {
+    let list = [port_list(ports), port_list(tcp)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" + ");
     if cfg!(windows) {
         let args: Vec<String> = ["-NoProfile", "-NonInteractive", "-Command"].iter().map(|s| s.to_string()).chain([ps_query_script(program)]).collect();
         let ps = match run("powershell", &args).await {
@@ -340,9 +368,9 @@ pub async fn check(install_id: &str, program: &str, ports: &[u16]) -> FirewallSt
         if !running {
             return none();
         }
-        let mut allowed = !ports.is_empty();
-        for p in ports {
-            let ok = run("firewall-cmd", &[format!("--query-port={p}/udp")]).await.map(|(ok, _)| ok).unwrap_or(false);
+        let mut allowed = !(ports.is_empty() && tcp.is_empty());
+        for (p, proto) in ports.iter().map(|p| (p, "udp")).chain(tcp.iter().map(|p| (p, "tcp"))) {
+            let ok = run("firewall-cmd", &[format!("--query-port={p}/{proto}")]).await.map(|(ok, _)| ok).unwrap_or(false);
             allowed &= ok;
         }
         return FirewallStatus { kind: "firewalld".into(), allowed, blocked: false, ports: list, message: None };
@@ -350,18 +378,18 @@ pub async fn check(install_id: &str, program: &str, ports: &[u16]) -> FirewallSt
     none()
 }
 
-async fn allow_now(install_id: &str, program: &str, ports: &[u16]) -> Res<()> {
+async fn allow_now(install_id: &str, program: &str, ports: &[u16], tcp: &[u16]) -> Res<()> {
     if cfg!(windows) {
         let name = rule_name(install_id);
-        let script = elevate_script(&inner_allow_script(&name, program, &port_list(ports)));
+        let script = elevate_script(&inner_allow_script2(&name, program, &port_list(ports), &port_list(tcp)));
         let args: Vec<String> =
             ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"].iter().map(|s| s.to_string()).chain([encode_ps(&script)]).collect();
         run("powershell", &args).await;
-        let st = check(install_id, program, ports).await;
+        let st = check(install_id, program, ports, tcp).await;
         return if st.allowed && !st.blocked { Ok(()) } else { Err("No se pudo crear la regla (¿cancelaste el aviso de administrador?)".into()) };
     }
     if cfg!(all(unix, not(target_os = "macos"))) {
-        let args = vec!["sh".to_string(), "-c".to_string(), pkexec_script(ports)];
+        let args = vec!["sh".to_string(), "-c".to_string(), pkexec_script2(ports, tcp)];
         return match run("pkexec", &args).await {
             Some((true, _)) => Ok(()),
             _ => Err("No se pudo abrir los puertos (¿cancelaste la autorización?)".into()),
@@ -370,37 +398,42 @@ async fn allow_now(install_id: &str, program: &str, ports: &[u16]) -> Res<()> {
     Err("No disponible en este sistema".into())
 }
 
-/// (id de la instalación, programa que lanza el servidor, puertos UDP)
-pub fn target(s: &AppState, id: &str) -> Res<(String, String, Vec<u16>)> {
+/// (id de la instalación, programa que lanza el servidor, puertos UDP, puertos TCP)
+pub fn target(s: &AppState, id: &str) -> Res<(String, String, Vec<u16>, Vec<u16>)> {
     s.store.read(|c| {
         let inst = c.instance(id)?;
         let ins = c.installation(&inst.installation_id)?;
         let p = s.registry.get(&inst.provider)?;
         let program = p.program_path(ins);
-        let ports = match p.connection_info(inst) {
-            Some(ci) => vec![ci.port, ci.udp_port],
-            None => p.ports(inst),
+        // `port` usa el protocolo del juego; `udp_port` (si lo hay) siempre es UDP.
+        let (mut udp, mut tcp) = match p.connection_info(inst) {
+            Some(ci) if p.protocol() == crate::providers::Protocol::Tcp => (vec![ci.udp_port], vec![ci.port]),
+            Some(ci) => (vec![ci.port, ci.udp_port], vec![]),
+            None if p.protocol() == crate::providers::Protocol::Tcp => (vec![], p.ports(inst)),
+            None => (p.ports(inst), vec![]),
         };
-        Ok::<_, String>((ins.id.clone(), program, ports))
+        udp.retain(|x| *x != 0);
+        tcp.retain(|x| *x != 0);
+        Ok::<_, String>((ins.id.clone(), program, udp, tcp))
     })
 }
 
 #[tauri::command]
 pub async fn get_firewall_status(s: State<'_, AppState>, id: String) -> Res<FirewallStatus> {
     Ok(match target(&s, &id) {
-        Ok((ins, program, ports)) => check(&ins, &program, &ports).await,
+        Ok((ins, program, ports, tcp)) => check(&ins, &program, &ports, &tcp).await,
         Err(e) => error_status(e, String::new()),
     })
 }
 
 #[tauri::command]
 pub async fn allow_firewall(s: State<'_, AppState>, id: String) -> Res<FirewallStatus> {
-    let (ins, program, ports) = target(&s, &id)?;
+    let (ins, program, ports, tcp) = target(&s, &id)?;
     if !Path::new(&program).is_absolute() && cfg!(windows) {
         return Err("No se encontró el programa del servidor".into());
     }
-    let r = allow_now(&ins, &program, &ports).await;
-    let st = check(&ins, &program, &ports).await;
+    let r = allow_now(&ins, &program, &ports, &tcp).await;
+    let st = check(&ins, &program, &ports, &tcp).await;
     let line = match &r {
         Ok(()) => format!("[ServerHub] Firewall: regla creada; ahora está {}", summary_es(&st)),
         Err(e) => format!("[ServerHub] Firewall: no se pudo permitir: {e}"),

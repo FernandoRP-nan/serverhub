@@ -743,7 +743,7 @@ impl SyncManager {
         let (target, created) = if own_dir {
             (id.to_string(), false)
         } else {
-            let dir = serverhub_root().join("shared").join(&folder_id).join("Zomboid");
+            let dir = serverhub_root().join("shared").join(&folder_id).join(st.registry.get(&inst.provider)?.data_dir_name());
             let new_id = commands::do_clone_to(&st, id, &format!("{} (compartido)", inst.name), Some(dir))?;
             (new_id, true)
         };
@@ -821,7 +821,7 @@ impl SyncManager {
         }
         let c = self.ensure_running().await?;
         let my_id = self.my_id().await?;
-        let dir = serverhub_root().join("shared").join(&inv.folder_id).join("Zomboid");
+        let dir = serverhub_root().join("shared").join(&inv.folder_id).join(p.data_dir_name());
         ops::prepare_dir(&dir, &inv.server_name)?;
         if let Err(e) = ops::join_folder(&c, &inv, &dir, &my_id).await {
             let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));

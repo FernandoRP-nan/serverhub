@@ -106,7 +106,7 @@ pub fn bump_generation(data_dir: &Path, host_name: &str, now: DateTime<Utc>) -> 
 /// Contenido de `.stignore`: solo se sincroniza lo imprescindible (el primer patrón que coincide gana).
 pub fn stignore(server_name: &str) -> String {
     let n = server_name;
-    [
+    let mut lines = vec![
         "// Generado por ServerHub: solo se sincroniza el mundo y su configuración.".to_string(),
         "!/.serverhub".into(),
         // Un patrón que coincide con una carpeta incluye también su contenido; por eso no se
@@ -115,10 +115,12 @@ pub fn stignore(server_name: &str) -> String {
         format!("!/Saves/Multiplayer/{n}"),
         format!("!/Saves/Multiplayer/{n}_player"),
         format!("!/db/{n}.db"),
-        "*".into(),
-        String::new(),
-    ]
-    .join("\n")
+    ];
+    // Minecraft, Bedrock y Terraria (todo cuelga de Worlds/<servidor>).
+    lines.extend(crate::providers::common::stignore_lines(n));
+    lines.push("*".into());
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 /// Ficheros `*.sync-conflict-*` (relativos a la carpeta), ignorando versiones antiguas.

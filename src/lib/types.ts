@@ -23,6 +23,16 @@ export interface ProviderInfo {
   steamAppId: number | null;
   branches: BranchInfo[];
   settings: SettingDef[];
+  defaultBranch: string;
+  /** Servidor de Java con memoria configurable. */
+  usesMemory: boolean;
+  protocol: "udp" | "tcp";
+  supportsTunnel: boolean;
+  /** Crear el servidor implica aceptar el EULA de Minecraft. */
+  needsEula: boolean;
+  joinHint: string;
+  /** Tiene contraseña de administrador (solo Project Zomboid). */
+  usesAdminPassword: boolean;
 }
 
 export interface ServerInstance {
@@ -191,6 +201,9 @@ export interface HostInfo {
   publicName: string;
   upnpEnabled: boolean | null;
   steamHint: string;
+  /** Id del juego (proveedor) y protocolo del puerto principal. */
+  game?: string;
+  protocol?: "udp" | "tcp";
   ready?: boolean;
   upnpStatus?: "checking" | "ok" | "failed" | "disabled" | "unknown" | null;
   gatewayExternalIp?: string | null;

@@ -32,6 +32,18 @@ pub struct ProviderInfo {
     pub steam_app_id: Option<u32>,
     pub branches: Vec<BranchInfo>,
     pub settings: Vec<SettingDef>,
+    /// Rama que se preselecciona al crear un servidor.
+    pub default_branch: String,
+    /// El servidor es de Java con memoria configurable.
+    pub uses_memory: bool,
+    /// Protocolo del puerto principal ("udp" | "tcp").
+    pub protocol: String,
+    pub supports_tunnel: bool,
+    /// Crear el servidor implica aceptar un EULA (Minecraft).
+    pub needs_eula: bool,
+    pub uses_admin_password: bool,
+    /// Cómo entra un jugador (para la tarjeta «Cómo unirse»).
+    pub join_hint: String,
 }
 
 #[derive(Serialize)]
@@ -80,14 +92,14 @@ fn provider<'a>(s: &'a AppState, id: &str) -> Res<&'a dyn GameProvider> {
 fn info(s: &AppState, cfg: &Config, inst: &ServerInstance) -> Res<InstanceInfo> {
     let p = provider(s, &inst.provider)?;
     let ins = cfg.installation(&inst.installation_id)?;
-    let manifest = steam::read_manifest(&ins.path, ins.app_id);
-    let installed = manifest.is_some();
+    let installed = ins.is_installed();
+    let build = ins.installed_build();
     Ok(InstanceInfo {
         instance: inst.clone(),
         status: s.procs.status(&inst.id),
         ports: p.ports(inst),
         branch: ins.branch.clone(),
-        buildid: manifest.and_then(|m| m.buildid).or_else(|| ins.buildid.clone()),
+        buildid: build.or_else(|| ins.buildid.clone()),
         install_path: ins.path.clone(),
         installed,
         install_managed: ins.managed,
@@ -115,8 +127,9 @@ pub fn ensure_installation(
     p: &dyn GameProvider,
     branch: &str,
 ) -> Res<String> {
-    let branch = if branch.trim().is_empty() { "public" } else { branch.trim() };
-    let app_id = p.steam_app_id().ok_or("Este juego no usa Steam")?;
+    let branch = if branch.trim().is_empty() { p.default_branch() } else { branch.trim() };
+    // Los juegos que no usan Steam llevan app_id 0 (se instalan con el instalador propio).
+    let app_id = p.steam_app_id().unwrap_or(0);
     if let Some(i) = cfg
         .installations
         .iter()
@@ -206,6 +219,13 @@ pub fn list_providers(s: State<'_, AppState>) -> Vec<ProviderInfo> {
             steam_app_id: p.steam_app_id(),
             branches: p.known_branches(),
             settings: p.common_settings(),
+            default_branch: p.default_branch().into(),
+            uses_memory: p.uses_memory(),
+            protocol: p.protocol().as_str().into(),
+            supports_tunnel: p.supports_tunnel(),
+            needs_eula: p.needs_eula(),
+            uses_admin_password: p.uses_admin_password(),
+            join_hint: p.join_hint().into(),
         })
         .collect()
 }
@@ -225,7 +245,7 @@ fn do_clone(s: &AppState, src_id: &str, new_name: &str) -> Res<String> {
     do_clone_to(s, src_id, new_name, None)
 }
 
-/// Clona una instancia; `data_dir` fija el destino (por defecto `instances/<id>/Zomboid`).
+/// Clona una instancia; `data_dir` fija el destino (por defecto `instances/<id>/<carpeta del juego>`).
 pub fn do_clone_to(s: &AppState, src_id: &str, new_name: &str, data_dir: Option<PathBuf>) -> Res<String> {
     s.store.write(|cfg| {
         let src = cfg.instance(src_id)?.clone();
@@ -238,7 +258,7 @@ pub fn do_clone_to(s: &AppState, src_id: &str, new_name: &str, data_dir: Option<
             server_name: server_name.clone(),
             data_dir: data_dir
                 .clone()
-                .unwrap_or_else(|| serverhub_root().join("instances").join(&id).join("Zomboid")),
+                .unwrap_or_else(|| serverhub_root().join("instances").join(&id).join(p.data_dir_name())),
             created_at: chrono::Utc::now(),
             shared: None,
             ..src.clone()
@@ -287,7 +307,7 @@ pub fn create_instance(
                 provider: provider.clone(),
                 installation_id: ins_id,
                 server_name: slugify(&name),
-                data_dir: serverhub_root().join("instances").join(&id).join("Zomboid"),
+                data_dir: serverhub_root().join("instances").join(&id).join(p.data_dir_name()),
                 admin_password: util::random_password(),
                 auto_update_on_start: true,
                 extra_args: vec![],
@@ -541,10 +561,10 @@ async fn do_update_installation(s: &AppState, id: String, validate: bool) -> Res
     }
     let procs = s.procs.clone();
     procs.update(&id, &ins, validate).await?;
-    if let Some(m) = steam::read_manifest(&ins.path, ins.app_id) {
+    if let Some(build) = ins.installed_build() {
         let _ = s.store.write(|c| {
             if let Some(x) = c.installations.iter_mut().find(|x| x.id == ins.id) {
-                x.buildid = m.buildid;
+                x.buildid = Some(build);
             }
             Ok(())
         });
@@ -558,6 +578,9 @@ pub async fn check_updates(s: State<'_, AppState>, id: String) -> Res<UpdateStat
         let i = c.instance(&id)?;
         c.installation(&i.installation_id).cloned()
     })?;
+    if !ins.is_steam() {
+        return Ok(crate::installer::check_update(&ins).await);
+    }
     let Some(cmd) = steam::find_steamcmd() else {
         return Ok(UpdateStatus::Unknown { reason: "steamcmd no está instalado todavía".into() });
     };
@@ -582,8 +605,8 @@ fn build_plan(app: &AppHandle, s: &AppState, id: &str) -> Res<StartPlan> {
         let inst = cfg.instance(id)?;
         let ins = cfg.installation(&inst.installation_id)?;
         let p = provider(s, &inst.provider)?;
-        let manifest = steam::read_manifest(&ins.path, ins.app_id);
-        let installed = manifest.is_some();
+        let manifest = if ins.is_steam() { steam::read_manifest(&ins.path, ins.app_id) } else { None };
+        let installed = ins.is_installed();
         let busy = other_running_on_install(s, cfg, inst);
         let update = if (inst.auto_update_on_start || !installed) && !busy {
             Some(ins.clone())

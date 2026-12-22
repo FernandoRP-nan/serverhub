@@ -1028,7 +1028,7 @@ impl CloudManager {
         let (target, created) = if own_dir {
             (id.to_string(), false)
         } else {
-            let dir = serverhub_root().join("shared").join(&folder_id).join("Zomboid");
+            let dir = serverhub_root().join("shared").join(&folder_id).join(st.registry.get(&inst.provider)?.data_dir_name());
             let new_id = commands::do_clone_to(&st, id, &format!("{} (compartido)", inst.name), Some(dir))?;
             (new_id, true)
         };
@@ -1536,7 +1536,7 @@ impl CloudManager {
         }
         self.device_id()?;
         let cfg: CloudConfig = (&inv.cloud).into();
-        let dir = serverhub_root().join("shared").join(&inv.folder_id).join("Zomboid");
+        let dir = serverhub_root().join("shared").join(&inv.folder_id).join(p.data_dir_name());
         std::fs::create_dir_all(dir.join(".serverhub")).map_err(|e| e.to_string())?;
         let id = uuid::Uuid::new_v4().to_string();
         let res = st.store.write(|c| {

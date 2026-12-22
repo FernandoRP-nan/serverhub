@@ -7,6 +7,7 @@
   let { inst }: { inst: InstanceInfo } = $props();
   let busy = $state(false);
   const prov = $derived(providerOf(inst));
+  const steam = $derived(!!prov?.steamAppId);
   const locked = $derived(isActive(inst.status) && inst.status !== "updating");
   const updating = $derived(inst.status === "updating" || busy);
   let status = $state<UpdateStatus | null>(null);
@@ -69,8 +70,8 @@
   <div class="card">
     <h3>Instalación</h3>
     <dl>
-      <dt>Rama</dt><dd>{prov?.branches.find((b) => b.key === inst.branch)?.label ?? inst.branch} <span class="mono dim small">({inst.branch})</span></dd>
-      <dt>Build</dt><dd class="mono">{inst.buildid ?? "no instalado"}</dd>
+      <dt>{steam ? "Rama" : "Tipo"}</dt><dd>{prov?.branches.find((b) => b.key === inst.branch)?.label ?? inst.branch} <span class="mono dim small">({inst.branch})</span></dd>
+      <dt>{steam ? "Build" : "Versión"}</dt><dd class="mono">{inst.buildid ?? "no instalado"}</dd>
       <dt>Carpeta</dt><dd class="mono small">{inst.installPath}{#if !inst.installManaged} <span class="dim">(externa)</span>{/if}</dd>
     </dl>
 
@@ -85,7 +86,7 @@
 
     {#if status}
       {#if status.state === "upToDate"}
-        <div class="res ok">Estás al día. <span class="mono small">build {status.buildid}</span></div>
+        <div class="res ok">Estás al día. <span class="mono small">{steam ? "build" : "versión"} {status.buildid}</span></div>
       {:else if status.state === "updateAvailable"}
         <div class="notice">Hay una actualización: <span class="mono">{status.current ?? "—"}</span> → <span class="mono">{status.latest}</span></div>
       {:else}
@@ -102,15 +103,21 @@
   </div>
 
   <div class="card">
-    <h3>Cambiar de rama</h3>
+    <h3>{steam ? "Cambiar de rama" : "Cambiar de tipo de servidor"}</h3>
     <div class="notice bad">
-      Los mundos pueden ser incompatibles entre ramas (por ejemplo, estable e inestable): un mundo guardado en la
-      inestable puede no abrirse al volver a la estable. Recomendado: <b>clona el servidor antes</b> y cambia de rama en la copia.
+      {#if steam}
+        Los mundos pueden ser incompatibles entre ramas (por ejemplo, estable e inestable): un mundo guardado en la
+        inestable puede no abrirse al volver a la estable.
+      {:else}
+        Los mundos pueden ser incompatibles entre tipos (por ejemplo, vanilla y Paper, o una instantánea y la versión estable):
+        un mundo guardado en una versión nueva puede no abrirse en una anterior.
+      {/if}
+      Recomendado: <b>clona el servidor antes</b> y cambia en la copia.
     </div>
     <div class="row">
       <select class="grow" bind:value={pick} disabled={locked || updating}>
-        {#each prov?.branches ?? [] as b}<option value={b.key}>{b.label} ({b.key})</option>{/each}
-        <option value={CUSTOM}>Otra rama…</option>
+        {#each prov?.branches ?? [] as b}<option value={b.key}>{b.label}{steam ? ` (${b.key})` : ""}</option>{/each}
+        {#if steam}<option value={CUSTOM}>Otra rama…</option>{/if}
       </select>
       {#if pick === CUSTOM}<input class="grow mono" type="text" placeholder="nombre de la rama" bind:value={custom} />{/if}
     </div>

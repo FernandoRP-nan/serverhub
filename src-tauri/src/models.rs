@@ -16,6 +16,31 @@ pub struct Installation {
     pub managed: bool,
 }
 
+impl Installation {
+    /// Las instalaciones de Steam llevan el id de la app; el resto (Minecraft, Terraria) usa 0.
+    pub fn is_steam(&self) -> bool {
+        self.app_id != 0
+    }
+
+    /// ¿Está el servidor descargado por completo?
+    pub fn is_installed(&self) -> bool {
+        if self.is_steam() {
+            crate::steam::read_manifest(&self.path, self.app_id).is_some()
+        } else {
+            crate::installer::installed_version(&self.path).is_some()
+        }
+    }
+
+    /// Versión instalada (build de Steam o versión del juego).
+    pub fn installed_build(&self) -> Option<String> {
+        if self.is_steam() {
+            crate::steam::read_manifest(&self.path, self.app_id).and_then(|m| m.buildid)
+        } else {
+            crate::installer::installed_version(&self.path)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInstance {
