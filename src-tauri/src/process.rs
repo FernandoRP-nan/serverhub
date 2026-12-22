@@ -290,6 +290,7 @@ impl ProcessManager {
     fn push_log(&self, id: &str, line: &str) {
         crate::netdiag::observe_log(id, line);
         crate::history::observe_line(id, line);
+        crate::history::write_session_line(id, line);
         self.with(id, |e| {
             if e.logs.len() >= MAX_LOG_LINES {
                 e.logs.pop_front();

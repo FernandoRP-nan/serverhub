@@ -4,6 +4,7 @@
 //! miembros vean también las sesiones que hospedaron los demás.
 
 use crate::commands::AppState;
+use crate::logfile::LogWriter;
 use crate::process::ServerStatus;
 use crate::util::serverhub_root;
 use chrono::{DateTime, Utc};
@@ -26,6 +27,9 @@ const STALE_SECS: i64 = 600;
 const CLOUD_PREFIX: &str = "history/";
 const MAX_CLOUD_FETCH: usize = 60;
 
+/// Registros de sesión que se conservan por servidor si no se ha elegido otro número.
+pub const DEFAULT_KEEP_LOGS: u32 = 20;
+pub const MAX_KEEP_LOGS: u32 = 200;
 pub const END_MANUAL_REASON: &str = "Detenido manualmente";
 const REMOTE_SUFFIX: &str = " pidió apagarlo";
 const IDLE_PREFIX: &str = "Nadie conectado";
@@ -67,6 +71,9 @@ pub struct Session {
     pub players_now: Option<u32>,
     /// Nombres distintos vistos durante la sesión.
     pub players: Vec<String>,
+    /// Hay un registro de consola guardado de esta sesión en esta PC (se calcula al leer).
+    #[serde(skip_deserializing)]
+    pub has_log: bool,
 }
 
 impl Default for Session {
@@ -85,6 +92,7 @@ impl Default for Session {
             peak_players: 0,
             players_now: None,
             players: Vec::new(),
+            has_log: false,
         }
     }
 }
@@ -257,6 +265,8 @@ struct Live {
     scans: HashMap<String, PlayerScan>,
     /// Motivo de apagado fijado por ServerHub antes de parar: (motivo, apagar PC).
     intents: HashMap<String, (String, bool)>,
+    /// Registro de consola de la sesión en marcha.
+    writers: HashMap<String, LogWriter>,
     ticks: u32,
 }
 
@@ -307,6 +317,78 @@ fn changed(app: &AppHandle, id: &str) {
     let _ = app.emit("history-update", id);
 }
 
+// ---------- registros de sesión ----------
+
+fn safe(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+fn session_logs_dir(id: &str) -> PathBuf {
+    serverhub_root().join("session_logs").join(safe(id))
+}
+
+fn session_log_path(id: &str, session: &str) -> PathBuf {
+    session_logs_dir(id).join(format!("{}.log", safe(session)))
+}
+
+/// Ids de sesión que tienen registro guardado, más recientes primero.
+fn logged_sessions(id: &str) -> Vec<(String, std::time::SystemTime)> {
+    let mut v: Vec<(String, std::time::SystemTime)> = std::fs::read_dir(session_logs_dir(id))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let sid = n.strip_suffix(".log")?.to_string();
+            Some((sid, e.metadata().ok()?.modified().ok()?))
+        })
+        .collect();
+    v.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+    v
+}
+
+/// Ids a borrar para quedarse con `keep` (nunca se toca el de la sesión en marcha).
+pub fn prune_list(sorted_newest_first: &[String], keep: usize, protect: Option<&str>) -> Vec<String> {
+    sorted_newest_first
+        .iter()
+        .skip(keep)
+        .filter(|s| Some(s.as_str()) != protect)
+        .cloned()
+        .collect()
+}
+
+fn keep_limit(app: &AppHandle) -> usize {
+    app.state::<AppState>()
+        .store
+        .read(|c| c.session_logs_keep)
+        .unwrap_or(DEFAULT_KEEP_LOGS)
+        .clamp(1, MAX_KEEP_LOGS) as usize
+}
+
+fn prune(app: &AppHandle, id: &str) {
+    let active = live().lock().unwrap().active.get(id).map(|s| s.id.clone());
+    let ids: Vec<String> = logged_sessions(id).into_iter().map(|(s, _)| s).collect();
+    for sid in prune_list(&ids, keep_limit(app), active.as_deref()) {
+        let p = session_log_path(id, &sid);
+        let _ = std::fs::remove_file(&p);
+        let mut old = p.into_os_string();
+        old.push(".1");
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+/// Escribe una línea en el registro de la sesión en marcha.
+pub fn write_session_line(id: &str, line: &str) {
+    let mut l = live().lock().unwrap();
+    if let Some(w) = l.writers.get_mut(id) {
+        w.write_line(line);
+    }
+}
+
+fn open_writer(id: &str, session: &str) {
+    live().lock().unwrap().writers.insert(id.to_string(), LogWriter::new(session_log_path(id, session)));
+}
+
 // ---------- ganchos del gestor de procesos ----------
 
 /// Se llama al lanzar el servidor: abre una sesión nueva.
@@ -325,6 +407,8 @@ pub fn on_start(app: &AppHandle, id: &str) {
         l.scans.insert(id.to_string(), PlayerScan::default());
         l.intents.remove(id);
     }
+    open_writer(id, &s.id);
+    prune(app, id);
     upsert(id, &s);
     publish(app, id, s);
     changed(app, id);
@@ -339,6 +423,7 @@ pub fn adopt(app: &AppHandle, id: &str) {
     match existing {
         Some(mut s) => {
             s.last_seen = Utc::now();
+            open_writer(id, &s.id);
             let mut l = live().lock().unwrap();
             l.scans.insert(id.to_string(), PlayerScan::default());
             l.active.insert(id.to_string(), s);
@@ -358,6 +443,7 @@ pub fn on_end(app: &AppHandle, id: &str, st: ServerStatus, fail: Option<String>)
     let done = {
         let mut l = live().lock().unwrap();
         l.scans.remove(id);
+        l.writers.remove(id);
         let intent = l.intents.remove(id);
         let Some(mut s) = l.active.remove(id) else { return };
         let now = Utc::now();
@@ -459,6 +545,10 @@ pub async fn view(app: &AppHandle, id: &str) -> Res<HistoryView> {
     if let Some(a) = active_ids.get(id) {
         all = merge(vec![a.clone()], all);
     }
+    let logged: Vec<String> = logged_sessions(id).into_iter().map(|(s, _)| s).collect();
+    for s in all.iter_mut() {
+        s.has_log = logged.iter().any(|l| *l == safe(&s.id));
+    }
     let live_ids: Vec<String> = active_ids.values().map(|s| s.id.clone()).collect();
     let now = Utc::now();
     close_stale(&mut all, now, &live_ids);
@@ -515,6 +605,64 @@ async fn tick(app: &AppHandle) {
 #[tauri::command]
 pub async fn get_history(app: AppHandle, id: String) -> Res<HistoryView> {
     view(&app, &id).await
+}
+
+const MAX_READ_LINES: usize = 5000;
+
+/// Registro de una sesión (últimas líneas).
+#[tauri::command]
+pub fn read_session_log(id: String, session: String) -> Res<Vec<String>> {
+    let text = std::fs::read_to_string(session_log_path(&id, &session)).map_err(|_| "Esa sesión no tiene registro guardado".to_string())?;
+    let lines: Vec<&str> = text.lines().collect();
+    Ok(lines[lines.len().saturating_sub(MAX_READ_LINES)..].iter().map(|s| s.to_string()).collect())
+}
+
+/// Borra el registro de una sesión (no la del servidor en marcha).
+#[tauri::command]
+pub fn delete_session_log(app: AppHandle, id: String, session: String) -> Res<()> {
+    if live().lock().unwrap().active.get(&id).map(|s| s.id == session).unwrap_or(false) {
+        return Err("Esa sesión sigue en marcha; detén el servidor para borrar su registro".into());
+    }
+    let p = session_log_path(&id, &session);
+    let _ = std::fs::remove_file(&p);
+    let mut old = p.into_os_string();
+    old.push(".1");
+    let _ = std::fs::remove_file(old);
+    changed(&app, &id);
+    Ok(())
+}
+
+/// Borra todos los registros de sesión menos el de la sesión en marcha.
+#[tauri::command]
+pub fn delete_all_session_logs(app: AppHandle, id: String) -> Res<()> {
+    let active = live().lock().unwrap().active.get(&id).map(|s| s.id.clone());
+    let all: Vec<String> = logged_sessions(&id).into_iter().map(|(s, _)| s).collect();
+    for sid in prune_list(&all, 0, active.as_deref()) {
+        let _ = delete_session_log(app.clone(), id.clone(), sid);
+    }
+    changed(&app, &id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_log_limit(app: AppHandle) -> u32 {
+    keep_limit(&app) as u32
+}
+
+/// Cuántos registros se conservan por servidor; al bajarlo se borran los más antiguos.
+#[tauri::command]
+pub fn set_log_limit(app: AppHandle, keep: u32) -> Res<()> {
+    let keep = keep.clamp(1, MAX_KEEP_LOGS);
+    app.state::<AppState>().store.write(|c| {
+        c.session_logs_keep = Some(keep);
+        Ok(())
+    })?;
+    let ids: Vec<String> = app.state::<AppState>().store.read(|c| c.instances.iter().map(|i| i.id.clone()).collect());
+    for id in ids {
+        prune(&app, &id);
+        changed(&app, &id);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -607,6 +755,14 @@ mod tests {
         assert_eq!(v.count, 2);
         assert_eq!(v.peak_players, 3);
         assert_eq!(v.unique_players, 3);
+    }
+
+    #[test]
+    fn prune_keeps_the_newest_and_the_active_one() {
+        let ids: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(prune_list(&ids, 2, None), vec!["c", "d"]);
+        assert_eq!(prune_list(&ids, 2, Some("c")), vec!["d"]);
+        assert!(prune_list(&ids, 10, None).is_empty());
     }
 
     #[test]

@@ -88,7 +88,7 @@ export type EndKind = "manual" | "idle" | "remote" | "crashed" | "interrupted";
 export interface HistorySession {
   id: string; host: string; startedAt: string; lastSeen: string; endedAt: string | null;
   endKind: EndKind | null; endReason: string | null; endBy: string | null; pcOff: boolean;
-  peakPlayers: number; playersNow: number | null; players: string[];
+  peakPlayers: number; playersNow: number | null; players: string[]; hasLog: boolean;
 }
 export interface HistoryView {
   sessions: HistorySession[]; totalSecs: number; count: number; peakPlayers: number;
