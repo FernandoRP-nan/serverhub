@@ -44,6 +44,10 @@ struct LogEvent<'a> {
     line: &'a str,
 }
 #[derive(Serialize, Clone)]
+struct LogClearEvent<'a> {
+    id: &'a str,
+}
+#[derive(Serialize, Clone)]
 struct StatusEvent<'a> {
     id: &'a str,
     status: ServerStatus,
@@ -267,6 +271,10 @@ impl ProcessManager {
         });
         if changed {
             let _ = self.app.emit("server-status", StatusEvent { id, status: st });
+            if matches!(st, ServerStatus::Stopped | ServerStatus::Crashed | ServerStatus::UpdateFailed) {
+                let fail = self.with(id, |e| e.fail_reason.clone());
+                crate::history::on_end(&self.app, id, st, fail);
+            }
             if st == ServerStatus::Running {
                 // Cualquier servidor que llegue a "listo" (también recuperados) pasa el diagnóstico de red.
                 crate::netdiag::spawn_session(self.app.clone(), id.to_string());
@@ -281,6 +289,7 @@ impl ProcessManager {
 
     fn push_log(&self, id: &str, line: &str) {
         crate::netdiag::observe_log(id, line);
+        crate::history::observe_line(id, line);
         self.with(id, |e| {
             if e.logs.len() >= MAX_LOG_LINES {
                 e.logs.pop_front();
@@ -340,6 +349,7 @@ impl ProcessManager {
                 x.stdin = None;
             });
             self.set_status(&e.id, ServerStatus::Running);
+            crate::history::adopt(&self.app, &e.id);
             self.push_log(
                 &e.id,
                 "[ServerHub] Servidor recuperado: la consola no está disponible; detenlo para recuperar el control.",
@@ -453,7 +463,14 @@ impl ProcessManager {
             e.admin_answers = 0;
             e.players = None;
             e.player_parser = plan.player_parser;
+            // Sesión nueva: la consola empieza limpia (el registro en disco sigue con un separador).
+            e.logs.clear();
+            e.log_file
+                .get_or_insert_with(|| LogWriter::new(logfile::log_path(&id)))
+                .write_line(&format!("──────── Sesión iniciada {} ────────", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
         }
+        let _ = self.app.emit("server-log-clear", LogClearEvent { id: &id });
+        crate::history::on_start(&self.app, &id);
         self.stop_cmds
             .lock()
             .unwrap()

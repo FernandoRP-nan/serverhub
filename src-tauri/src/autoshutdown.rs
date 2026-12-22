@@ -370,6 +370,7 @@ impl AutoShutdown {
         self.announce(&p, delay);
         let me = self.clone();
         let id = id.to_string();
+        let reason = p.reason.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(delay).await;
             let still = {
@@ -383,6 +384,7 @@ impl AutoShutdown {
                 }
             };
             if still {
+                crate::history::note_end(&id, &reason, !matches!(action, ShutdownAction::Server | ShutdownAction::Restart));
                 me.execute(&id, action).await;
             }
         });
