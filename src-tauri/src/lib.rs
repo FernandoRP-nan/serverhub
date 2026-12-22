@@ -221,6 +221,11 @@ pub fn run() {
             autoshutdown::remote_shutdown_request,
             autoshutdown::wake_pc,
             history::get_history,
+            history::read_session_log,
+            history::delete_session_log,
+            history::delete_all_session_logs,
+            history::get_log_limit,
+            history::set_log_limit,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

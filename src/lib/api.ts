@@ -54,6 +54,11 @@ export const api = {
   remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
   wakePc: (mac: string) => invoke<void>("wake_pc", { mac }),
   getHistory: (id: string) => invoke<HistoryView>("get_history", { id }),
+  readSessionLog: (id: string, session: string) => invoke<string[]>("read_session_log", { id, session }),
+  deleteSessionLog: (id: string, session: string) => invoke<void>("delete_session_log", { id, session }),
+  deleteAllSessionLogs: (id: string) => invoke<void>("delete_all_session_logs", { id }),
+  getLogLimit: () => invoke<number>("get_log_limit"),
+  setLogLimit: (keep: number) => invoke<void>("set_log_limit", { keep }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   // modo amigos
   sharingStatus: () => invoke<SharingSnapshot>("sharing_status"),

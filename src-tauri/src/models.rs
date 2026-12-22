@@ -119,6 +119,9 @@ pub struct Config {
     /// Reglas de apagado por servidor (`instance id`). Solo de esta PC.
     #[serde(default)]
     pub shutdown: std::collections::HashMap<String, crate::autoshutdown::ShutdownPolicy>,
+    /// Cuántos registros de sesión se conservan por servidor (None = valor por defecto).
+    #[serde(default)]
+    pub session_logs_keep: Option<u32>,
 }
 
 impl Config {
