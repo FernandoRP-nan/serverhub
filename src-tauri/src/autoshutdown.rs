@@ -211,7 +211,7 @@ pub fn schedule_due(now_min: u32, sched_min: u32, last_fired_day: Option<u32>, t
 /// Paquete mágico de Wake-on-LAN para una MAC (`AA:BB:CC:DD:EE:FF` o con `-`).
 pub fn magic_packet(mac: &str) -> Result<Vec<u8>, String> {
     let bytes: Vec<u8> = mac
-        .split(|c| c == ':' || c == '-')
+        .split([':', '-'])
         .map(|p| u8::from_str_radix(p.trim(), 16).map_err(|_| format!("MAC no válida: {mac}")))
         .collect::<Result<_, _>>()?;
     if bytes.len() != 6 {
