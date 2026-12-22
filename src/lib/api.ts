@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
-  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
+  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
   ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
@@ -53,6 +53,7 @@ export const api = {
   remoteShutdownState: (id: string) => invoke<RemoteShutdownView | null>("remote_shutdown_state", { id }),
   remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
   wakePc: (mac: string) => invoke<void>("wake_pc", { mac }),
+  getHistory: (id: string) => invoke<HistoryView>("get_history", { id }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   // modo amigos
   sharingStatus: () => invoke<SharingSnapshot>("sharing_status"),
@@ -98,6 +99,10 @@ export const api = {
 export const events = {
   onLog: (cb: (e: ServerLogEvent) => void): Promise<UnlistenFn> =>
     listen<ServerLogEvent>("server-log", (e) => cb(e.payload)),
+  onLogClear: (cb: (e: ServerLogClearEvent) => void): Promise<UnlistenFn> =>
+    listen<ServerLogClearEvent>("server-log-clear", (e) => cb(e.payload)),
+  onHistory: (cb: (id: string) => void): Promise<UnlistenFn> =>
+    listen<string>("history-update", (e) => cb(e.payload)),
   onStatus: (cb: (e: ServerStatusEvent) => void): Promise<UnlistenFn> =>
     listen<ServerStatusEvent>("server-status", (e) => cb(e.payload)),
   onError: (cb: (e: ServerErrorEvent) => void): Promise<UnlistenFn> =>

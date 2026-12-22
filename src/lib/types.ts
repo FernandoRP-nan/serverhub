@@ -83,6 +83,17 @@ export type UpdateStatus =
   | { state: "unknown"; reason: string };
 
 export interface ServerLogEvent { id: string; line: string }
+export interface ServerLogClearEvent { id: string }
+export type EndKind = "manual" | "idle" | "remote" | "crashed" | "interrupted";
+export interface HistorySession {
+  id: string; host: string; startedAt: string; lastSeen: string; endedAt: string | null;
+  endKind: EndKind | null; endReason: string | null; endBy: string | null; pcOff: boolean;
+  peakPlayers: number; playersNow: number | null; players: string[];
+}
+export interface HistoryView {
+  sessions: HistorySession[]; totalSecs: number; count: number; peakPlayers: number;
+  uniquePlayers: number; active: string | null; cloudError: string | null;
+}
 export interface ServerStatusEvent { id: string; status: ServerStatus }
 export interface ServerErrorEvent { id: string; message: string }
 

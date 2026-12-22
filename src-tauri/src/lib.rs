@@ -2,6 +2,7 @@ mod autoshutdown;
 mod cloud;
 mod config;
 mod commands;
+mod history;
 mod firewall;
 mod hostinfo;
 mod import;
@@ -70,6 +71,7 @@ pub fn run() {
             app.state::<AppState>().cloud.spawn_loop();
             app.state::<AppState>().cloud.spawn_auto_pull_loop();
             app.state::<AppState>().shutdown.spawn_loops();
+            history::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -218,6 +220,7 @@ pub fn run() {
             autoshutdown::remote_shutdown_state,
             autoshutdown::remote_shutdown_request,
             autoshutdown::wake_pc,
+            history::get_history,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

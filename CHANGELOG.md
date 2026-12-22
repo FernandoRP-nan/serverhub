@@ -1,6 +1,8 @@
 # Cambios
 
 ## Sin publicar
+- **Consola limpia en cada sesión:** al iniciar el servidor se borra el registro viejo de la pantalla (el archivo en disco sigue, con un separador). Con el servidor apagado, el registro anterior se ve atenuado y avisado.
+- **Pestaña «Historial»:** quién encendió el servidor, desde cuándo y hasta cuándo, cuánto duró, cómo terminó (manual, por inactividad, a petición de quién, caída, o corte), si se apagó la PC, tiempo total encendido, máximo de jugadores a la vez y nombres de los jugadores. En servidores de la nube se ven también las sesiones de los demás miembros.
 - **Pestaña «Apagado»:** apaga el servidor (y opcionalmente la PC) si no hay jugadores durante N minutos (30 por defecto). Avisa 60 s antes y se puede cancelar; si entra alguien, se cancela solo.
 - **Apagar ahora** (servidor, o servidor y PC) con cuenta atrás de 10 s. La PC solo se apaga cuando el mundo ya está guardado y subido.
 - Más acciones: reiniciar el servidor, suspender o hibernar la PC, además de apagar.
