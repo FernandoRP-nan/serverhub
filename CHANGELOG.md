@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.5.0
 - **Registro por sesión:** cada vez que se enciende el servidor se guarda su consola aparte; desde «Historial» se puede ver o borrar cada registro (o todos). Se conservan los últimos 20 por servidor (configurable, 1–200) y los más antiguos se borran solos.
 - **Consola limpia en cada sesión:** al iniciar el servidor se borra el registro viejo de la pantalla (el archivo en disco sigue, con un separador). Con el servidor apagado, el registro anterior se ve atenuado y avisado.
 - **Pestaña «Historial»:** quién encendió el servidor, desde cuándo y hasta cuándo, cuánto duró, cómo terminó (manual, por inactividad, a petición de quién, caída, o corte), si se apagó la PC, tiempo total encendido, máximo de jugadores a la vez y nombres de los jugadores. En servidores de la nube se ven también las sesiones de los demás miembros.
