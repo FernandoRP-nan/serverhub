@@ -17,6 +17,7 @@ pub struct AppState {
     pub sync: crate::sharing::SyncManager,
     pub cloud: crate::cloud::CloudManager,
     pub tunnel: crate::tunnel::TunnelManager,
+    pub shutdown: crate::autoshutdown::AutoShutdown,
 }
 
 type Res<T> = Result<T, String>;
@@ -620,6 +621,7 @@ fn build_plan(app: &AppHandle, s: &AppState, id: &str) -> Res<StartPlan> {
             update,
             server_name: inst.server_name.clone(),
             tail_file: p.console_log_path(inst),
+            player_parser: p.player_count_parser(),
         })
     })
 }

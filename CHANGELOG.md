@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+- **Pestaña «Apagado»:** apaga el servidor (y opcionalmente la PC) si no hay jugadores durante N minutos (30 por defecto). Avisa 60 s antes y se puede cancelar; si entra alguien, se cancela solo.
+- **Apagar ahora** (servidor, o servidor y PC) con cuenta atrás de 10 s. La PC solo se apaga cuando el mundo ya está guardado y subido.
+- **Interruptor de consentimiento:** el anfitrión permite que otros miembros del grupo (nube) pidan apagar su servidor o su PC; avisa 30 s antes y puede cancelar. Se retira solo al detener el servidor.
+
 ## 0.4.1
 - Corrige el agente de playit en el AppImage de Linux: se dañaba al empaquetar y no arrancaba.
 - Corrige la creación del túnel (error «failed to parse body» y «AgentVersionTooOld»).

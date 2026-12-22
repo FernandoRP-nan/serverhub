@@ -4,6 +4,7 @@ import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
+  ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
 
 export const api = {
@@ -44,6 +45,13 @@ export const api = {
   parseArgs: (text: string) => invoke<string[]>("parse_args", { text }),
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+  // apagado
+  getShutdown: (id: string) => invoke<ShutdownView>("get_shutdown", { id }),
+  setShutdownPolicy: (id: string, policy: ShutdownPolicy) => invoke<void>("set_shutdown_policy", { id, policy }),
+  shutdownNow: (id: string, action: ShutdownAction) => invoke<void>("shutdown_now", { id, action }),
+  cancelShutdown: () => invoke<void>("cancel_shutdown"),
+  remoteShutdownState: (id: string) => invoke<RemoteShutdownView | null>("remote_shutdown_state", { id }),
+  remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   // modo amigos
   sharingStatus: () => invoke<SharingSnapshot>("sharing_status"),
@@ -105,6 +113,11 @@ export const events = {
     listen<TunnelPairEvent>("tunnel-pair", (e) => cb(e.payload)),
   onHandoffDone: (cb: (e: HandoffDoneEvent) => void): Promise<UnlistenFn> =>
     listen<HandoffDoneEvent>("handoff-done", (e) => cb(e.payload)),
+  onShutdownPending: (cb: (e: PendingShutdown) => void): Promise<UnlistenFn> =>
+    listen<PendingShutdown>("shutdown-pending", (e) => cb(e.payload)),
+  onShutdownCancelled: (cb: () => void): Promise<UnlistenFn> => listen("shutdown-cancelled", () => cb()),
+  onShutdownFailed: (cb: (msg: string) => void): Promise<UnlistenFn> =>
+    listen<string>("shutdown-failed", (e) => cb(e.payload)),
   /** Pulsaron "Salir" en la bandeja con servidores en marcha: preguntar al usuario. */
   onQuitRequested: (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb()),
 };

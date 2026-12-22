@@ -1,3 +1,4 @@
+mod autoshutdown;
 mod cloud;
 mod config;
 mod commands;
@@ -55,6 +56,7 @@ pub fn run() {
                 sync: sharing::SyncManager::new(app.handle().clone()),
                 cloud: cloud::CloudManager::new(app.handle().clone()),
                 tunnel: tunnel::TunnelManager::new(app.handle().clone()),
+                shutdown: autoshutdown::AutoShutdown::new(app.handle().clone()),
             });
 
             let known: Vec<String> = app
@@ -67,6 +69,7 @@ pub fn run() {
             app.state::<AppState>().cloud.resume_sessions();
             app.state::<AppState>().cloud.spawn_loop();
             app.state::<AppState>().cloud.spawn_auto_pull_loop();
+            app.state::<AppState>().shutdown.spawn_loops();
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -208,6 +211,12 @@ pub fn run() {
             tunnel::tunnel_cancel_pair,
             tunnel::tunnel_unlink,
             tunnel::tunnel_set_mode,
+            autoshutdown::get_shutdown,
+            autoshutdown::set_shutdown_policy,
+            autoshutdown::shutdown_now,
+            autoshutdown::cancel_shutdown,
+            autoshutdown::remote_shutdown_state,
+            autoshutdown::remote_shutdown_request,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

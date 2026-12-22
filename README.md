@@ -22,6 +22,15 @@ Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 
 
 En Linux hay `.AppImage` y `.deb` en la misma página.
 
+## Apagado automático y manual
+
+En la pestaña **Apagado** de cada servidor:
+
+- **Apagar si no hay nadie:** tras N minutos sin jugadores (30 por defecto) se detiene el servidor, o el servidor y la PC. Un aviso de 60 s permite cancelar y un jugador que entra lo cancela. Cuenta jugadores con el comando `players` de Project Zomboid; si no se puede leer el recuento, nunca apaga.
+- **Apagar ahora:** servidor, o servidor y PC, con cuenta atrás de 10 s.
+- **Permitir que otros lo apaguen** (grupos con Nube): interruptor de consentimiento. Con él activo, los demás miembros ven «Pedir apagar…» en su pestaña Apagado cuando tú alojas; recibes 30 s de aviso y puedes cancelar.
+- Antes de apagar la PC se espera a que el mundo esté guardado y subido a la nube; si la subida falla, la PC no se apaga.
+
 ## Cómo funciona el traspaso de anfitrión
 
 - Mientras alguien tiene el servidor encendido, es el anfitrión y el resto ve «Lo tiene prendido X».

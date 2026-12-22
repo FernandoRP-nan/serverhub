@@ -151,6 +151,9 @@ struct Entry {
     kill_reason: Option<String>,
     /// Veces que se contestó una pregunta de contraseña de admin (tope contra bucles).
     admin_answers: u32,
+    /// Último recuento de jugadores leído de la consola y cuándo.
+    players: Option<(u32, std::time::Instant)>,
+    player_parser: Option<fn(&str) -> Option<u32>>,
 }
 
 impl Entry {
@@ -171,6 +174,8 @@ impl Entry {
             last_output: None,
             kill_reason: None,
             admin_answers: 0,
+            players: None,
+            player_parser: None,
         }
     }
 }
@@ -191,6 +196,8 @@ pub struct StartPlan {
     pub server_name: String,
     /// Log del juego que se sigue si el servidor queda huérfano.
     pub tail_file: Option<std::path::PathBuf>,
+    /// Interpreta la respuesta del comando de jugadores (None si el juego no lo permite).
+    pub player_parser: Option<fn(&str) -> Option<u32>>,
 }
 
 #[derive(Clone)]
@@ -404,6 +411,11 @@ impl ProcessManager {
         let _ = self.app.emit("server-error", ErrorEvent { id, message: &message });
     }
 
+    /// Jugadores conectados según el último recuento no más viejo que `max_age`.
+    pub fn players(&self, id: &str, max_age: Duration) -> Option<u32> {
+        self.with(id, |e| e.players.filter(|(_, t)| t.elapsed() <= max_age).map(|(n, _)| n))
+    }
+
     pub fn any_running(&self) -> bool {
         self.inner.lock().unwrap().values().any(|e| e.status.is_active())
     }
@@ -439,6 +451,8 @@ impl ProcessManager {
             e.last_output = None;
             e.kill_reason = None;
             e.admin_answers = 0;
+            e.players = None;
+            e.player_parser = plan.player_parser;
         }
         self.stop_cmds
             .lock()
@@ -621,6 +635,9 @@ impl ProcessManager {
         let line = line.trim_end_matches('\r');
         self.with(id, |e| e.last_output = Some(std::time::Instant::now()));
         self.push_log(id, line);
+        if let Some(n) = self.with(id, |e| e.player_parser).and_then(|f| f(line)) {
+            self.with(id, |e| e.players = Some((n, std::time::Instant::now())));
+        }
         if is_pause_prompt(line) {
             // El .bat oficial termina con PAUSE: un Enter lo deja salir.
             let me = self.clone();

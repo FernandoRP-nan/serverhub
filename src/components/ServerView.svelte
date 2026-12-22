@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { run, isActive, providerOf, repair, sharedStatus, startServer, sharing, cloudStatus, isCloud, canLeave } from "../lib/store.svelte";
+  import { run, shutdown, isActive, providerOf, repair, sharedStatus, startServer, sharing, cloudStatus, isCloud, canLeave } from "../lib/store.svelte";
   import { STATUS_LABEL, type InstanceInfo } from "../lib/types";
   import StatusDot from "./StatusDot.svelte";
   import ConsoleTab from "./ConsoleTab.svelte";
@@ -8,11 +8,12 @@
   import VersionTab from "./VersionTab.svelte";
   import FriendsTab from "./FriendsTab.svelte";
   import JoinCard from "./JoinCard.svelte";
+  import ShutdownTab from "./ShutdownTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["version", "Versión"], ["friends", "Amigos"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -35,6 +36,14 @@
   const kill = () => {
     if (confirm("Forzar el cierre mata el proceso sin guardar el mundo. ¿Continuar?")) run(() => api.kill(inst.id));
   };
+  const pendingSd = $derived(shutdown.pending && shutdown.pending.id === inst.id ? shutdown.pending : null);
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!pendingSd) return;
+    const t = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(t);
+  });
+  const secsLeft = $derived(pendingSd ? Math.max(0, Math.ceil((pendingSd.atMs - now) / 1000)) : 0);
   const failed = $derived(inst.status === "crashed" || inst.status === "updateFailed");
   const openDir = () => run(() => api.openFolder(inst.dataDir));
 </script>
@@ -74,6 +83,14 @@
       </div>
     </div>
   {/each}
+
+  {#if pendingSd}
+    <div class="banner info" role="alert">
+      <div class="msg"><b>{pendingSd.action === "pc" ? "Se apagarán el servidor y la PC" : "Se detendrá el servidor"} en {secsLeft} s.</b>
+        {pendingSd.reason}.</div>
+      <button class="primary" onclick={() => run(() => api.cancelShutdown())}>Cancelar</button>
+    </div>
+  {/if}
 
   {#if inst.status === "running"}
     <div class="joinwrap"><JoinCard {inst} mode="host" compact /></div>
@@ -146,6 +163,7 @@
       {:else if tab === "server"}<ConfigEditor {inst} docId="server" local />
       {:else if tab === "world"}<ConfigEditor {inst} docId="world" />
       {:else if tab === "friends"}<FriendsTab {inst} />
+      {:else if tab === "shutdown"}<ShutdownTab {inst} />
       {:else}<VersionTab {inst} />{/if}
     {/key}
   </div>
