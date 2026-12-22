@@ -257,6 +257,13 @@ impl CloudManager {
         self.st().store.read(|c| c.cloud.get(g).cloned()).ok_or_else(|| "Falta la configuración de la nube de este grupo".to_string())
     }
 
+    /// Almacén del grupo + id y nombre de este dispositivo, para los ficheros de control (apagado remoto).
+    pub fn control_access(&self, id: &str) -> Res<(Arc<dyn super::s3::CloudStore>, String, String)> {
+        let inst = self.instance(id)?;
+        let (store, _) = self.store_for(&inst)?;
+        Ok((store as Arc<dyn super::s3::CloudStore>, self.device_id()?, self.device_name()))
+    }
+
     fn store_for(&self, inst: &ServerInstance) -> Res<(Arc<S3Store>, CloudConfig)> {
         let cfg = self.config_of(inst)?;
         let g = inst.shared.as_ref().map(|s| s.group_id.clone()).unwrap_or_default();

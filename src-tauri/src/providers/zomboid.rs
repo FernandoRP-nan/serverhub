@@ -231,6 +231,19 @@ impl GameProvider for Zomboid {
         Some(Self::parse_connection(&content))
     }
 
+    fn broadcast_command(&self, message: &str) -> Option<String> {
+        let clean: String = message.chars().filter(|c| *c != '"' && *c != '\n' && *c != '\r').collect();
+        Some(format!("servermsg \"{clean}\""))
+    }
+
+    fn player_count_command(&self) -> Option<&'static str> {
+        Some("players")
+    }
+
+    fn player_count_parser(&self) -> Option<fn(&str) -> Option<u32>> {
+        Some(parse_player_count)
+    }
+
     fn ready_line_pattern(&self) -> Option<&'static str> {
         Some("SERVER STARTED")
     }
@@ -607,6 +620,13 @@ pub fn build_direct(
 #[allow(dead_code)]
 fn _assert_path(_: &Path) {}
 
+/// «Players connected (3):» → 3 (respuesta del comando `players`).
+pub fn parse_player_count(line: &str) -> Option<u32> {
+    let rest = &line[line.to_lowercase().find("players connected (")? + "players connected (".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,6 +849,14 @@ mod tests {
         let c = format_command(&l);
         assert!(c.contains("-adminpassword ***") && !c.contains("secreto"), "{c}");
         assert!(c.contains("-cp java/;java/projectzomboid.jar"));
+    }
+
+    #[test]
+    fn player_count_parsing() {
+        assert_eq!(parse_player_count("Players connected (3): "), Some(3));
+        assert_eq!(parse_player_count("[22-12-26 10:00:00.000] Players connected (0):"), Some(0));
+        assert_eq!(parse_player_count("-Fernando"), None);
+        assert_eq!(parse_player_count("Players connected ()"), None);
     }
 
     #[test]

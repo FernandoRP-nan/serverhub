@@ -116,6 +116,9 @@ pub struct Config {
     /// Túnel de playit.gg por grupo (`group_id`). Contiene el secreto del agente; nunca se envía a la interfaz.
     #[serde(default)]
     pub tunnels: std::collections::HashMap<String, crate::tunnel::TunnelConf>,
+    /// Reglas de apagado por servidor (`instance id`). Solo de esta PC.
+    #[serde(default)]
+    pub shutdown: std::collections::HashMap<String, crate::autoshutdown::ShutdownPolicy>,
 }
 
 impl Config {

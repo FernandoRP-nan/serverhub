@@ -1,5 +1,5 @@
 import { api, events } from "./api";
-import type { CloudStatus, InstanceInfo, ProviderInfo, ServerStatus, SharedStatus, SharingSnapshot } from "./types";
+import type { PendingShutdown, CloudStatus, InstanceInfo, ProviderInfo, ServerStatus, SharedStatus, SharingSnapshot } from "./types";
 
 export type Dialog =
   | { kind: "new"; copyFrom?: string }
@@ -22,6 +22,9 @@ export const app = $state({
   quitAsk: false,
   toasts: [] as Toast[],
 });
+
+/** Apagado en cuenta atrás (uno a la vez). */
+export const shutdown = $state({ pending: null as PendingShutdown | null });
 
 let toastSeq = 0;
 export function toast(text: string, level: Toast["level"] = "error") {
@@ -182,5 +185,8 @@ export async function init() {
   cloud.statuses = (await run(api.cloudStatus)) ?? [];
   await events.onCloud((v) => { cloud.statuses = v; });
   await events.onHandoffDone((e) => toast(`Ya puedes apagar la PC: «${e.name}» está sincronizado con tus amigos.`, "ok"));
+  await events.onShutdownPending((p) => { shutdown.pending = p; });
+  await events.onShutdownCancelled(() => { shutdown.pending = null; });
+  await events.onShutdownFailed((m) => { shutdown.pending = null; toast(m); });
   await events.onQuitRequested(() => { app.quitAsk = true; });
 }

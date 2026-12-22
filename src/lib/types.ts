@@ -85,6 +85,26 @@ export type UpdateStatus =
 export interface ServerLogEvent { id: string; line: string }
 export interface ServerStatusEvent { id: string; status: ServerStatus }
 export interface ServerErrorEvent { id: string; message: string }
+
+export type ShutdownAction = "server" | "restart" | "pc" | "suspend" | "hibernate";
+export interface ShutdownPolicy {
+  idleEnabled: boolean; idleMinutes: number; idleAction: ShutdownAction;
+  remoteServer: boolean; remotePc: boolean;
+  scheduleEnabled: boolean; scheduleTime: string; scheduleAction: ShutdownAction;
+  protectEnabled: boolean; protectFrom: string; protectTo: string;
+  maxHours: number; maxHoursAction: ShutdownAction;
+  wolMac: string;
+}
+export interface PendingShutdown { id: string; action: ShutdownAction; reason: string; atMs: number }
+export interface ShutdownView {
+  policy: ShutdownPolicy;
+  canCountPlayers: boolean;
+  players: number | null;
+  idleLeftSecs: number | null;
+  cloud: boolean;
+  pending: PendingShutdown | null;
+}
+export interface RemoteShutdownView { allowServer: boolean; allowPc: boolean; hostName: string }
 export interface UpdateProgressEvent { id: string; percent: number | null; line: string }
 
 export const STATUS_LABEL: Record<ServerStatus, string> = {
