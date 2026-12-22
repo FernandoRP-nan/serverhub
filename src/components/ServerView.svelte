@@ -36,6 +36,10 @@
   const kill = () => {
     if (confirm("Forzar el cierre mata el proceso sin guardar el mundo. ¿Continuar?")) run(() => api.kill(inst.id));
   };
+  const SD_LABEL = {
+    server: "Se detendrá el servidor", restart: "Se reiniciará el servidor", pc: "Se apagarán el servidor y la PC",
+    suspend: "Se suspenderá la PC tras detener el servidor", hibernate: "Se hibernará la PC tras detener el servidor",
+  } as const;
   const pendingSd = $derived(shutdown.pending && shutdown.pending.id === inst.id ? shutdown.pending : null);
   let now = $state(Date.now());
   $effect(() => {
@@ -86,7 +90,7 @@
 
   {#if pendingSd}
     <div class="banner info" role="alert">
-      <div class="msg"><b>{pendingSd.action === "pc" ? "Se apagarán el servidor y la PC" : "Se detendrá el servidor"} en {secsLeft} s.</b>
+      <div class="msg"><b>{SD_LABEL[pendingSd.action]} en {secsLeft} s.</b>
         {pendingSd.reason}.</div>
       <button class="primary" onclick={() => run(() => api.cancelShutdown())}>Cancelar</button>
     </div>

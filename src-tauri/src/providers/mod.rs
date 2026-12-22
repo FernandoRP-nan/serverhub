@@ -132,6 +132,10 @@ pub trait GameProvider: Send + Sync {
     fn player_count_parser(&self) -> Option<fn(&str) -> Option<u32>> {
         None
     }
+    /// Comando de consola que envía un mensaje a todos los jugadores.
+    fn broadcast_command(&self, _message: &str) -> Option<String> {
+        None
+    }
     /// Subcadena de una línea de log que indica "servidor listo".
     fn ready_line_pattern(&self) -> Option<&'static str>;
     /// Subcadenas de líneas de log que indican un fallo fatal (el proceso puede quedar colgado).

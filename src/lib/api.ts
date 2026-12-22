@@ -52,6 +52,7 @@ export const api = {
   cancelShutdown: () => invoke<void>("cancel_shutdown"),
   remoteShutdownState: (id: string) => invoke<RemoteShutdownView | null>("remote_shutdown_state", { id }),
   remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
+  wakePc: (mac: string) => invoke<void>("wake_pc", { mac }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   // modo amigos
   sharingStatus: () => invoke<SharingSnapshot>("sharing_status"),

@@ -217,6 +217,7 @@ pub fn run() {
             autoshutdown::cancel_shutdown,
             autoshutdown::remote_shutdown_state,
             autoshutdown::remote_shutdown_request,
+            autoshutdown::wake_pc,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

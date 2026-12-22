@@ -231,6 +231,11 @@ impl GameProvider for Zomboid {
         Some(Self::parse_connection(&content))
     }
 
+    fn broadcast_command(&self, message: &str) -> Option<String> {
+        let clean: String = message.chars().filter(|c| *c != '"' && *c != '\n' && *c != '\r').collect();
+        Some(format!("servermsg \"{clean}\""))
+    }
+
     fn player_count_command(&self) -> Option<&'static str> {
         Some("players")
     }

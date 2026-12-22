@@ -1,13 +1,24 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { run, isActive, isCloud, cloudStatus } from "../lib/store.svelte";
-  import type { InstanceInfo, RemoteShutdownView, ShutdownPolicy, ShutdownView } from "../lib/types";
+  import type { InstanceInfo, RemoteShutdownView, ShutdownAction, ShutdownPolicy, ShutdownView } from "../lib/types";
 
   let { inst }: { inst: InstanceInfo } = $props();
 
+  const ACTIONS: [ShutdownAction, string][] = [
+    ["server", "Detener el servidor"],
+    ["restart", "Reiniciar el servidor"],
+    ["pc", "Servidor y apagar la PC"],
+    ["suspend", "Servidor y suspender la PC"],
+    ["hibernate", "Servidor y hibernar la PC"],
+  ];
+  const label = (a: ShutdownAction) => ACTIONS.find((x) => x[0] === a)?.[1] ?? a;
+  const touchesPc = (a: ShutdownAction) => a === "pc" || a === "suspend" || a === "hibernate";
+
   let view = $state<ShutdownView | null>(null);
   let remote = $state<RemoteShutdownView | null>(null);
-  let policy = $state<ShutdownPolicy>({ idleEnabled: false, idleMinutes: 30, idleAction: "server", remoteAllowed: false });
+  let policy = $state<ShutdownPolicy | null>(null);
+  let dirty = false;
 
   const active = $derived(isActive(inst.status));
   const cs = $derived(isCloud(inst) ? cloudStatus(inst.id) : null);
@@ -18,13 +29,11 @@
     const v = await run(() => api.getShutdown(inst.id));
     if (v) {
       view = v;
-      if (!dirty) policy = { ...v.policy };
+      if (!dirty || !policy) policy = { ...v.policy };
     }
-    if (hostOther) remote = (await run(() => api.remoteShutdownState(inst.id))) ?? null;
-    else remote = null;
+    remote = hostOther ? ((await run(() => api.remoteShutdownState(inst.id))) ?? null) : null;
   }
 
-  let dirty = false;
   $effect(() => {
     void inst.id; void hostOther;
     load();
@@ -33,9 +42,10 @@
   });
 
   async function save(patch: Partial<ShutdownPolicy>) {
+    if (!policy) return;
     dirty = true;
     policy = { ...policy, ...patch };
-    await run(() => api.setShutdownPolicy(inst.id, policy));
+    await run(() => api.setShutdownPolicy(inst.id, policy!));
     dirty = false;
     await load();
   }
@@ -46,35 +56,41 @@
     return s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`;
   });
 
-  function confirmNow(action: "server" | "pc") {
-    const what = action === "pc" ? "el servidor y la PC" : "el servidor";
-    if (confirm(`Se apagará ${what} en 10 segundos (podrás cancelar). ¿Continuar?`)) run(() => api.shutdownNow(inst.id, action));
+  function now(action: ShutdownAction) {
+    if (confirm(`${label(action)} en 10 segundos (podrás cancelar). ¿Continuar?`)) run(() => api.shutdownNow(inst.id, action));
   }
 
-  async function askHost(action: "server" | "pc") {
-    const what = action === "pc" ? "el servidor y la PC" : "el servidor";
-    if (!confirm(`Se le pedirá a ${remote?.hostName ?? "quien lo aloja"} que apague ${what}. Avisará 30 segundos antes y podrá cancelar. ¿Continuar?`)) return;
+  async function askHost(action: ShutdownAction) {
+    if (!confirm(`Se le pedirá a ${remote?.hostName ?? "quien lo aloja"}: «${label(action)}». Recibirá un aviso de 30 s y podrá cancelar. ¿Continuar?`)) return;
     await run(() => api.remoteShutdownRequest(inst.id, action), "Petición enviada");
   }
+
+  const wake = () => policy && run(() => api.wakePc(policy!.wolMac), "Paquete de despertar enviado");
 </script>
 
+{#snippet sw(checked: boolean, onchange: (v: boolean) => void, disabled = false)}
+  <label class="sw"><input type="checkbox" {disabled} {checked} onchange={(e) => onchange(e.currentTarget.checked)} /><i></i></label>
+{/snippet}
+{#snippet actionSelect(value: ShutdownAction, onchange: (v: ShutdownAction) => void)}
+  <select {value} onchange={(e) => onchange(e.currentTarget.value as ShutdownAction)}>
+    {#each ACTIONS as [k, l]}<option value={k}>{l}</option>{/each}
+  </select>
+{/snippet}
+
 <div class="pane">
-  {#if !hostOther}
+  {#if !hostOther && policy}
     <div class="head"><h2>Apagado automático</h2><span class="badge">solo en esta PC</span></div>
+    <p class="sub note">Antes de cada apagado se avisa 60 s: notificación en esta PC y mensaje dentro del juego. Al tocar la PC se espera a que el mundo esté guardado y subido; si la subida falla, la PC no se toca.</p>
     <div class="rows">
       <div class="r">
-        <div class="l">Apagar si no hay nadie conectado
+        <div class="l">Si no hay nadie conectado
           <div class="sub">
             {#if view && !view.canCountPlayers}Este juego no permite contar jugadores todavía.
-            {:else}Se avisa 60 s antes y se puede cancelar. Un jugador que entra lo cancela.{/if}
+            {:else}Cuenta tras 1 min de confirmación vacío. Un jugador que entra cancela la cuenta atrás.{/if}
           </div>
         </div>
-        <div class="c">
-          <label class="sw"><input type="checkbox" disabled={!view?.canCountPlayers} checked={policy.idleEnabled}
-            onchange={(e) => save({ idleEnabled: e.currentTarget.checked })} /><i></i></label>
-        </div>
+        <div class="c">{@render sw(policy.idleEnabled, (v) => save({ idleEnabled: v }), !view?.canCountPlayers)}</div>
       </div>
-
       {#if policy.idleEnabled}
         <div class="r">
           <div class="l">Tiempo sin jugadores</div>
@@ -86,59 +102,99 @@
           </div>
         </div>
         <div class="r">
-          <div class="l">Qué apagar
-            <div class="sub">Al apagar la PC se espera a que el mundo esté guardado y subido; si falla, la PC no se apaga.</div>
-          </div>
+          <div class="l">Qué hacer</div>
+          <div class="c">{@render actionSelect(policy.idleAction, (v) => save({ idleAction: v }))}</div>
+        </div>
+        <div class="r">
+          <div class="l">Franja protegida<div class="sub">En estas horas no se apaga por inactividad (p. ej. de noche, cuando juegan).</div></div>
           <div class="c">
-            <select value={policy.idleAction} onchange={(e) => save({ idleAction: e.currentTarget.value as "server" | "pc" })}>
-              <option value="server">Solo el servidor</option>
-              <option value="pc">El servidor y la PC</option>
-            </select>
+            {@render sw(policy.protectEnabled, (v) => save({ protectEnabled: v }))}
+            {#if policy.protectEnabled}
+              <div class="row">
+                <input type="time" value={policy.protectFrom} onchange={(e) => e.currentTarget.value && save({ protectFrom: e.currentTarget.value })} />
+                <span class="sub">a</span>
+                <input type="time" value={policy.protectTo} onchange={(e) => e.currentTarget.value && save({ protectTo: e.currentTarget.value })} />
+              </div>
+            {/if}
           </div>
         </div>
       {/if}
+
+      <div class="r">
+        <div class="l">Apagado diario programado<div class="sub">A la hora indicada (hora de esta PC), si el servidor está encendido.</div></div>
+        <div class="c">
+          {@render sw(policy.scheduleEnabled, (v) => save({ scheduleEnabled: v }))}
+          {#if policy.scheduleEnabled}
+            <input type="time" value={policy.scheduleTime} onchange={(e) => e.currentTarget.value && save({ scheduleTime: e.currentTarget.value })} />
+            {@render actionSelect(policy.scheduleAction, (v) => save({ scheduleAction: v }))}
+          {/if}
+        </div>
+      </div>
+
+      <div class="r">
+        <div class="l">Tiempo máximo encendido<div class="sub">Tras este tiempo seguido se actúa aunque haya jugadores (con aviso). Útil para reiniciar de vez en cuando.</div></div>
+        <div class="c">
+          <select value={policy.maxHours} onchange={(e) => save({ maxHours: +e.currentTarget.value })}>
+            <option value={0}>Sin límite</option>
+            {#each [4, 6, 8, 12, 24, 48] as h}<option value={h}>{h} h</option>{/each}
+            {#if policy.maxHours > 0 && ![4, 6, 8, 12, 24, 48].includes(policy.maxHours)}<option value={policy.maxHours}>{policy.maxHours} h</option>{/if}
+          </select>
+          {#if policy.maxHours > 0}{@render actionSelect(policy.maxHoursAction, (v) => save({ maxHoursAction: v }))}{/if}
+        </div>
+      </div>
 
       {#if active && view}
         <div class="r">
           <div class="l">Ahora mismo</div>
           <div class="c live">
             <span>Jugadores: <b>{view.players ?? "…"}</b></span>
-            {#if policy.idleEnabled && leftText}<span class="warn">Se apaga en {leftText} si nadie entra</span>{/if}
+            {#if policy.idleEnabled && leftText}<span class="warn">Se actúa en {leftText} si nadie entra</span>{/if}
           </div>
         </div>
       {/if}
     </div>
 
     {#if view?.cloud}
-      <div class="head"><h2>Permitir que otros lo apaguen</h2></div>
+      <div class="head"><h2>Permitir que otros miembros lo apaguen</h2></div>
       <div class="rows">
         <div class="r">
-          <div class="l">Consentimiento de apagado remoto
-            <div class="sub">Si lo activas, los miembros del grupo podrán pedir que se apague el servidor o la PC mientras tú lo alojas. Siempre avisa 30 s antes y puedes cancelar. Se desactiva solo al detener el servidor.</div>
-          </div>
-          <div class="c">
-            <label class="sw"><input type="checkbox" checked={policy.remoteAllowed}
-              onchange={(e) => save({ remoteAllowed: e.currentTarget.checked })} /><i></i></label>
-          </div>
+          <div class="l">Detener o reiniciar el servidor<div class="sub">Mientras tú lo alojas. Siempre hay un aviso de 30 s y puedes cancelar.</div></div>
+          <div class="c">{@render sw(policy.remoteServer, (v) => save({ remoteServer: v }))}</div>
+        </div>
+        <div class="r">
+          <div class="l">Apagar, suspender o hibernar tu PC<div class="sub">Permiso aparte, más delicado. Solo ocurre si el mundo ya está subido. Se retiran solos al detener el servidor.</div></div>
+          <div class="c">{@render sw(policy.remotePc, (v) => save({ remotePc: v }))}</div>
         </div>
       </div>
     {/if}
 
-    <div class="head"><h2>Apagar ahora</h2></div>
+    <div class="head"><h2>Ahora</h2></div>
     <div class="row actions">
-      <button disabled={!active} onclick={() => confirmNow("server")}>Apagar el servidor</button>
-      <button class="danger" disabled={!active} onclick={() => confirmNow("pc")}>Apagar servidor y PC</button>
+      {#each ACTIONS as [k, l]}
+        <button class:danger={touchesPc(k)} disabled={!active && !touchesPc(k)} onclick={() => now(k)}>{l}</button>
+      {/each}
     </div>
-  {:else}
-    <div class="head"><h2>Apagar el servidor de {cs?.host?.name}</h2></div>
-    {#if remote?.allowed}
-      <p class="sub">{remote.hostName} permite que otros apaguen su servidor. Recibirá un aviso de 30 s y podrá cancelar.</p>
+
+    <div class="head"><h2>Despertar una PC (Wake-on-LAN)</h2></div>
+    <p class="sub note">Para encender una PC apagada que esté en tu misma red (la tuya, la de un amigo en tu casa…). Necesita su dirección MAC y Wake-on-LAN activado en la BIOS. No funciona por internet.</p>
+    <div class="row actions">
+      <input class="mono" type="text" placeholder="AA:BB:CC:DD:EE:FF" value={policy.wolMac}
+        onchange={(e) => save({ wolMac: e.currentTarget.value })} />
+      <button disabled={!policy.wolMac.trim()} onclick={wake}>Despertar</button>
+    </div>
+  {:else if hostOther}
+    <div class="head"><h2>Pedirle a {cs?.host?.name} que apague</h2></div>
+    {#if remote && (remote.allowServer || remote.allowPc)}
+      <p class="sub note">{remote.hostName} recibirá un aviso de 30 s y podrá cancelar.</p>
       <div class="row actions">
-        <button onclick={() => askHost("server")}>Pedir apagar el servidor</button>
-        <button class="danger" onclick={() => askHost("pc")}>Pedir apagar servidor y PC</button>
+        {#each ACTIONS as [k, l]}
+          {#if touchesPc(k) ? remote.allowPc : remote.allowServer}
+            <button class:danger={touchesPc(k)} onclick={() => askHost(k)}>Pedir: {l}</button>
+          {/if}
+        {/each}
       </div>
     {:else}
-      <p class="sub">{cs?.host?.name} no ha activado el permiso de apagado remoto.</p>
+      <p class="sub note">{cs?.host?.name} no ha activado el permiso de apagado remoto.</p>
     {/if}
   {/if}
 </div>
@@ -152,10 +208,11 @@
   .r { display: flex; align-items: flex-start; gap: 16px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
   .l { flex: 1; min-width: 0; padding-top: 5px; }
   .sub { color: var(--faint); font-size: 11.5px; }
-  .c { width: 320px; flex: none; display: grid; gap: 4px; }
+  .note { margin: 0 0 4px; }
+  .c { width: 320px; flex: none; display: grid; gap: 6px; }
   .live { padding-top: 5px; }
   .warn { color: var(--warn); font-size: 11.5px; }
-  .actions { gap: 8px; padding: 4px 0; }
+  .actions { gap: 8px; padding: 4px 0; flex-wrap: wrap; }
   .sw { position: relative; display: inline-flex; width: 38px; height: 20px; margin-top: 5px; }
   .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .sw i { width: 38px; height: 20px; border-radius: 99px; background: var(--line-2); position: relative; transition: background .15s; }

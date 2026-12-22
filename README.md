@@ -27,8 +27,11 @@ En Linux hay `.AppImage` y `.deb` en la misma página.
 En la pestaña **Apagado** de cada servidor:
 
 - **Apagar si no hay nadie:** tras N minutos sin jugadores (30 por defecto) se detiene el servidor, o el servidor y la PC. Un aviso de 60 s permite cancelar y un jugador que entra lo cancela. Cuenta jugadores con el comando `players` de Project Zomboid; si no se puede leer el recuento, nunca apaga.
-- **Apagar ahora:** servidor, o servidor y PC, con cuenta atrás de 10 s.
-- **Permitir que otros lo apaguen** (grupos con Nube): interruptor de consentimiento. Con él activo, los demás miembros ven «Pedir apagar…» en su pestaña Apagado cuando tú alojas; recibes 30 s de aviso y puedes cancelar.
+- **Acciones:** detener el servidor, reiniciarlo, o detenerlo y apagar / suspender / hibernar la PC. Antes de cada una hay un aviso (notificación y mensaje en el juego) y se puede cancelar.
+- **Apagar ahora:** cuenta atrás de 10 s.
+- **Programado y límites:** apagado diario a una hora, franja protegida sin apagado por inactividad, y tiempo máximo encendido.
+- **Permitir que otros lo apaguen** (grupos con Nube): dos interruptores de consentimiento, uno para detener/reiniciar el servidor y otro para apagar/suspender/hibernar la PC. Con ellos activos, los demás miembros ven «Pedir…» en su pestaña Apagado cuando tú alojas; recibes 30 s de aviso y puedes cancelar.
+- **Wake-on-LAN:** «Despertar» envía un paquete mágico a una PC de tu misma red (por su MAC). No funciona por internet.
 - Antes de apagar la PC se espera a que el mundo esté guardado y subido a la nube; si la subida falla, la PC no se apaga.
 
 ## Cómo funciona el traspaso de anfitrión
