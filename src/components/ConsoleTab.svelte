@@ -45,7 +45,8 @@
         if (lines.length > MAX) lines.splice(0, lines.length - MAX + 500);
         stick();
       });
-      if (dead) un(); else off = un;
+      const unClear = await events.onLogClear((e) => { if (e.id === inst.id) lines = []; });
+      if (dead) { un(); unClear(); } else off = () => { un(); unClear(); };
     })();
     return () => { dead = true; off?.(); };
   });
@@ -101,9 +102,12 @@
       <button class="primary" onclick={sendMsg}>Enviar</button>
     </div>
   {/if}
-  <div class="log mono" bind:this={box} onscroll={onScroll}>
+  {#if !live && !inst.reattached && lines.length}
+    <div class="notice old">Registro de la última vez que se encendió en esta PC. Al iniciar de nuevo empieza limpio.</div>
+  {/if}
+  <div class="log mono" class:old={!live && !inst.reattached} bind:this={box} onscroll={onScroll}>
     {#each shown as l, i (i)}<div class="ln {cls(l)}">{l}</div>{/each}
-    {#if !shown.length}<div class="empty">{lines.length ? "Nada coincide con el filtro." : "Sin salida todavía."}</div>{/if}
+    {#if !shown.length}<div class="empty">{lines.length ? "Nada coincide con el filtro." : "Sin salida: el servidor aún no se ha encendido en esta PC."}</div>{/if}
   </div>
   {#if paused}<button class="jump" onclick={jump}>↓ Ir al final</button>{/if}
   <div class="bar cmd">
@@ -119,6 +123,8 @@
   .bar { display: flex; gap: 8px; align-items: center; }
   .log { flex: 1; min-height: 0; overflow: auto; background: #090b0d; border: 1px solid var(--line); border-radius: 8px;
     padding: 8px 12px; font-size: 12px; line-height: 1.5; user-select: text; }
+  .log.old { opacity: .6; }
+  .notice.old { font-size: 12px; color: var(--faint); }
   .ln { white-space: pre-wrap; word-break: break-all; color: #b9c1cb; }
   .ln.warn { color: var(--warn); } .ln.err { color: var(--bad); }
   .empty { color: var(--faint); font-family: var(--sans); padding: 8px 0; }

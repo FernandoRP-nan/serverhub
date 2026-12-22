@@ -9,11 +9,12 @@
   import FriendsTab from "./FriendsTab.svelte";
   import JoinCard from "./JoinCard.svelte";
   import ShutdownTab from "./ShutdownTab.svelte";
+  import HistoryTab from "./HistoryTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"], ["history", "Historial"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -168,6 +169,7 @@
       {:else if tab === "world"}<ConfigEditor {inst} docId="world" />
       {:else if tab === "friends"}<FriendsTab {inst} />
       {:else if tab === "shutdown"}<ShutdownTab {inst} />
+      {:else if tab === "history"}<HistoryTab {inst} />
       {:else}<VersionTab {inst} />{/if}
     {/key}
   </div>
