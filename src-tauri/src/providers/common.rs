@@ -43,10 +43,7 @@ pub fn is_synced_rel(rel: &[&str]) -> bool {
     }
     let last = rest.last().copied().unwrap_or("");
     // Los programas se descargan en cada PC; los registros no interesan.
-    if last.ends_with(".jar") || rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports")) {
-        return false;
-    }
-    true
+    !(last.ends_with(".jar") || rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports")))
 }
 
 /// Líneas de `.stignore` (Syncthing) equivalentes a `is_synced_rel` para el servidor `n`.
