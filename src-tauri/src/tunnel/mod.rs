@@ -405,6 +405,9 @@ impl TunnelManager {
     /// Vincula (si hace falta), crea o reutiliza el túnel, ajusta los puertos del servidor y lo comparte con el grupo.
     pub async fn pair(&self, id: &str) -> Res<TunnelView> {
         let inst = self.st().cloud.instance(id)?;
+        if !self.st().registry.get(&inst.provider).map(|p| p.supports_tunnel()).unwrap_or(false) {
+            return Err("El túnel de playit todavía solo funciona con Project Zomboid. Para este juego abre el puerto en tu router.".into());
+        }
         let v = self.st().store.read(|c| view_for(c, &inst));
         if !v.can_pair {
             return Err("Solo quien creó el grupo puede configurar el túnel".into());

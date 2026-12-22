@@ -131,10 +131,13 @@ pub struct HistoryView {
 
 // ---------- lógica pura ----------
 
-/// Lee las respuestas del comando `players` y las líneas de conexión de la consola.
+/// Lee las respuestas de los comandos de jugadores y las líneas de conexión de la consola
+/// (Project Zomboid, Minecraft Java y Bedrock, Terraria).
 #[derive(Debug, Default)]
 pub struct PlayerScan {
     expect: u32,
+    /// Bedrock: tras «There are N/M players online:» los nombres vienen en la línea siguiente.
+    csv_next: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -145,29 +148,88 @@ pub enum Seen {
 }
 
 impl PlayerScan {
-    /// «Players connected (2):» abre una lista; las dos líneas siguientes que empiezan con «-» son nombres.
+    /// Primer hallazgo de la línea (ver `feed_all`).
+    #[cfg(test)]
     pub fn feed(&mut self, line: &str) -> Seen {
+        self.feed_all(line).into_iter().next().unwrap_or(Seen::Nothing)
+    }
+
+    /// Todo lo que la línea cuenta: el recuento y los nombres que traiga.
+    pub fn feed_all(&mut self, line: &str) -> Vec<Seen> {
         let l = strip_stamp(line).trim();
+        // Zomboid: «Players connected (2):» abre una lista; las dos líneas siguientes que empiezan con «-» son nombres.
         if let Some(n) = parse_count(l) {
             self.expect = n;
-            return Seen::Count(n);
+            self.csv_next = false;
+            return vec![Seen::Count(n)];
         }
         if self.expect > 0 {
             if let Some(name) = l.strip_prefix('-') {
                 self.expect -= 1;
                 let name = name.trim();
                 if !name.is_empty() {
-                    return Seen::Name(name.to_string());
+                    return vec![Seen::Name(name.to_string())];
                 }
             } else {
                 self.expect = 0;
             }
         }
         if let Some(name) = parse_connected(l) {
-            return Seen::Name(name);
+            return vec![Seen::Name(name)];
         }
-        Seen::Nothing
+        let c = clean_prefix(l);
+        // Minecraft: «There are 2 of a max of 20 players online: Ana, Beto» (Java) / «There are 2/20 players online:» (Bedrock).
+        if let Some(n) = crate::providers::minecraft::parse_player_count(c) {
+            let names = crate::providers::minecraft::names_in_list(c);
+            self.csv_next = names.is_empty() && n > 0;
+            return std::iter::once(Seen::Count(n)).chain(names.into_iter().map(Seen::Name)).collect();
+        }
+        if std::mem::take(&mut self.csv_next) && !c.is_empty() && !c.contains(':') {
+            return c.split(',').map(str::trim).filter(|s| !s.is_empty() && s.len() <= 64).map(|s| Seen::Name(s.to_string())).collect();
+        }
+        // Terraria: «2 players connected.» / «No players connected.».
+        if let Some(n) = crate::providers::terraria::parse_player_count(c) {
+            return vec![Seen::Count(n)];
+        }
+        if let Some(name) = parse_join_line(c) {
+            return vec![Seen::Name(name)];
+        }
+        vec![Seen::Nothing]
     }
+}
+
+/// Quita los prefijos entre corchetes de los registros de Minecraft («[12:00:01] [Server thread/INFO]: »).
+fn clean_prefix(l: &str) -> &str {
+    let mut t = l.trim_start();
+    while t.starts_with('[') {
+        match t.find(']') {
+            Some(i) => t = t[i + 1..].trim_start(),
+            None => break,
+        }
+    }
+    t.strip_prefix(':').unwrap_or(t).trim()
+}
+
+/// «Ana joined the game» (Java), «Player connected: Ana, xuid: 1» (Bedrock), «Ana has joined.» (Terraria).
+fn parse_join_line(c: &str) -> Option<String> {
+    // Un mensaje de chat de jugador («<Ana> …») no es una conexión.
+    if c.starts_with('<') || c.starts_with('[') {
+        return None;
+    }
+    let ok = |n: &str| {
+        let n = n.trim();
+        (!n.is_empty() && n.len() <= 32 && !n.contains(':')).then(|| n.to_string())
+    };
+    if let Some(rest) = c.strip_prefix("Player connected:") {
+        return ok(rest.split(',').next().unwrap_or(""));
+    }
+    if let Some(n) = c.strip_suffix(" joined the game") {
+        return ok(n);
+    }
+    if let Some(n) = c.strip_suffix(" has joined.") {
+        return ok(n);
+    }
+    None
 }
 
 /// Quita un prefijo «[22-12-26 10:00:00.000]».
@@ -476,10 +538,12 @@ pub fn observe_line(id: &str, line: &str) {
     let mut l = live().lock().unwrap();
     let Live { active, scans, .. } = &mut *l;
     let (Some(s), Some(scan)) = (active.get_mut(id), scans.get_mut(id)) else { return };
-    match scan.feed(line) {
-        Seen::Count(n) => s.note_count(n),
-        Seen::Name(n) => s.note_player(&n),
-        Seen::Nothing => {}
+    for seen in scan.feed_all(line) {
+        match seen {
+            Seen::Count(n) => s.note_count(n),
+            Seen::Name(n) => s.note_player(&n),
+            Seen::Nothing => {}
+        }
     }
 }
 
@@ -740,6 +804,27 @@ mod tests {
         assert_eq!(v[0].ended_at, Some(t(5)));
         assert_eq!(v[0].end_kind, Some(EndKind::Interrupted));
         assert!(v[1].ended_at.is_none(), "la sesión viva no se cierra");
+    }
+
+    #[test]
+    fn scan_other_games() {
+        let mut sc = PlayerScan::default();
+        assert_eq!(
+            sc.feed_all("[12:00:01] [Server thread/INFO]: There are 2 of a max of 20 players online: Ana, Beto"),
+            vec![Seen::Count(2), Seen::Name("Ana".into()), Seen::Name("Beto".into())]
+        );
+        assert_eq!(sc.feed_all("[12:00:05 INFO]: Cris joined the game"), vec![Seen::Name("Cris".into())]);
+        assert_eq!(sc.feed_all("[12:00:06 INFO]: <Cris> Dani joined the game"), vec![Seen::Nothing]);
+        // Bedrock: nombres en la línea siguiente.
+        assert_eq!(sc.feed_all("There are 2/10 players online:"), vec![Seen::Count(2)]);
+        assert_eq!(sc.feed_all("Ana, Beto"), vec![Seen::Name("Ana".into()), Seen::Name("Beto".into())]);
+        assert_eq!(sc.feed_all("Ana, Beto"), vec![Seen::Nothing]);
+        assert_eq!(sc.feed_all("[2026-12-22 12:00:00:000 INFO] Player connected: Eva, xuid: 2535"), vec![Seen::Name("Eva".into())]);
+        // Terraria
+        assert_eq!(sc.feed_all("No players connected."), vec![Seen::Count(0)]);
+        assert_eq!(sc.feed_all("3 players connected."), vec![Seen::Count(3)]);
+        assert_eq!(sc.feed_all("Fran has joined."), vec![Seen::Name("Fran".into())]);
+        assert_eq!(sc.feed_all("server started"), vec![Seen::Nothing]);
     }
 
     #[test]

@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.6.0
+- **Más juegos:** además de Project Zomboid, ServerHub gestiona servidores de **Minecraft: Java**, **Minecraft: Bedrock** y **Terraria**. Se crean desde «Nuevo servidor» eligiendo el juego y el tipo.
+- **Minecraft: Java** en cuatro variantes: Vanilla (última versión), Vanilla (instantánea), Paper (plugins) y **Java + Bedrock** (Paper con Geyser y Floodgate, para que jugadores de Java y de Bedrock entren al mismo mundo). Si falta Java, se descarga solo (Temurin). Al crearlo se acepta el EULA de Minecraft.
+- **Minecraft: Bedrock** (servidor oficial de Mojang), estable o Preview.
+- **Terraria** normal (vanilla) o con mods (**tModLoader**).
+- Instalación y actualización directas desde las fuentes oficiales (sin Steam), con «Buscar actualizaciones» y «Reparar instalación».
+- Editor visual de ajustes, consola, memoria (Java), clonar, historial de sesiones con jugadores, apagado por inactividad y aviso dentro del juego (`say`) también para los juegos nuevos.
+- **Modo amigos** (Nube y Syncthing) con los juegos nuevos: se sincroniza el mundo y la configuración (y los datos de Geyser/Floodgate), nunca los programas ni los registros.
+- Firewall con reglas TCP además de UDP. La tarjeta «Cómo unirse» explica cómo entrar a cada juego.
+- Pendiente para estos juegos: el túnel de playit.gg (solo Project Zomboid por ahora) y el diagnóstico de UPnP del router.
+
 ## 0.5.0
 - **Registro por sesión:** cada vez que se enciende el servidor se guarda su consola aparte; desde «Historial» se puede ver o borrar cada registro (o todos). Se conservan los últimos 20 por servidor (configurable, 1–200) y los más antiguos se borran solos.
 - **Consola limpia en cada sesión:** al iniciar el servidor se borra el registro viejo de la pantalla (el archivo en disco sigue, con un separador). Con el servidor apagado, el registro anterior se ve atenuado y avisado.

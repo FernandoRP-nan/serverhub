@@ -308,7 +308,7 @@ async fn firewall_task(app: AppHandle, id: String) {
             crate::firewall::target(&s, &id)
         };
         match target {
-            Ok((ins, program, ports)) => crate::firewall::check(&ins, &program, &ports).await,
+            Ok((ins, program, ports, tcp)) => crate::firewall::check(&ins, &program, &ports, &tcp).await,
             Err(e) => crate::firewall::error_status(e, String::new()),
         }
     };
@@ -338,6 +338,8 @@ async fn session(app: &AppHandle, id: &str) {
     if ports.is_empty() {
         return;
     }
+    // Solo Project Zomboid cuenta en su registro cómo le fue con UPnP; los demás juegos no.
+    let reads_log = app.state::<AppState>().store.read(|c| c.instance(id).map(|i| i.provider == "zomboid").unwrap_or(false));
     loop {
         let fw = get(id).and_then(|s| s.firewall);
         set(id, Some(checking(fw)));
@@ -345,7 +347,7 @@ async fn session(app: &AppHandle, id: &str) {
         // El juego cuenta cómo le fue con el router poco después de arrancar.
         let nat = probe_nat(get(id).and_then(|s| s.firewall)).await;
         let mut waited = 0;
-        while waited < LOG_GRACE_SECS && log_of(id).verdict().is_none() && upnp_ini != Some(false) && status().is_active() {
+        while reads_log && waited < LOG_GRACE_SECS && log_of(id).verdict().is_none() && upnp_ini != Some(false) && status().is_active() {
             tokio::time::sleep(Duration::from_secs(1)).await;
             waited += 1;
         }
@@ -358,8 +360,10 @@ async fn session(app: &AppHandle, id: &str) {
         let mut st = nat;
         st.status = if rs == "unknown" || rs == "checking" { "unknown".into() } else { "settled".into() };
         st.error = err.clone();
-        for l in router_log_lines(&ports, &rs, err.as_deref(), &st) {
-            app.state::<AppState>().procs.log(id, &l);
+        if reads_log {
+            for l in router_log_lines(&ports, &rs, err.as_deref(), &st) {
+                app.state::<AppState>().procs.log(id, &l);
+            }
         }
         // Conserva el firewall que haya llegado mientras tanto.
         modify(id, |s| {

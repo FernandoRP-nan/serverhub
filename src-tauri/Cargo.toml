@@ -1,6 +1,6 @@
 [package]
 name = "serverhub"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 
 [lib]
@@ -26,6 +26,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 blake3 = "1"
 zstd = "0.13"
 flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 rayon = "1"
 hmac = "0.12"
 sha2 = "0.10"

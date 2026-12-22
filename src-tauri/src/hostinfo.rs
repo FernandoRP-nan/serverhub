@@ -30,6 +30,11 @@ pub struct HostInfo {
     pub upnp_enabled: Option<bool>,
     #[serde(default)]
     pub steam_hint: String,
+    /// Juego del servidor (id del proveedor) y protocolo del puerto principal.
+    #[serde(default)]
+    pub game: String,
+    #[serde(default)]
+    pub protocol: String,
     /// El servidor ya mostró su línea de "listo" (se puede entrar).
     #[serde(default)]
     pub ready: bool,
@@ -161,7 +166,9 @@ pub async fn collect(p: &dyn GameProvider, inst: &ServerInstance, host_name: &st
         server_password_required: !c.password.is_empty(),
         public_name: c.public_name,
         upnp_enabled: c.upnp,
-        steam_hint: STEAM_HINT.to_string(),
+        steam_hint: if p.join_hint().is_empty() { STEAM_HINT.to_string() } else { p.join_hint().to_string() },
+        game: p.id().to_string(),
+        protocol: p.protocol().as_str().to_string(),
         ready,
         upnp_status: Some(crate::netdiag::effective_router_status(&inst.id, c.upnp)),
         gateway_external_ip: up.as_ref().and_then(|u| u.gateway_external_ip.clone()),

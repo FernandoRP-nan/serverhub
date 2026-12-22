@@ -756,6 +756,16 @@ impl ProcessManager {
     }
 
     async fn do_update(&self, id: &str, inst: &Installation, validate: bool) -> Result<(), String> {
+        if !inst.is_steam() {
+            // Juegos sin Steam: descarga directa desde la fuente oficial.
+            let me = self.clone();
+            let id1 = id.to_string();
+            return crate::installer::install(inst, validate, move |line, pct| {
+                me.push_log(&id1, &line);
+                let _ = me.app.emit("update-progress", ProgressEvent { id: &id1, percent: pct, line: &line });
+            })
+            .await;
+        }
         let steamcmd = steam::ensure_steamcmd().await?;
         self.push_log(id, "[ServerHub] Actualizando con steamcmd...");
         let me = self.clone();

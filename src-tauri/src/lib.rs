@@ -3,6 +3,7 @@ mod cloud;
 mod config;
 mod commands;
 mod history;
+mod installer;
 mod firewall;
 mod hostinfo;
 mod import;

@@ -65,7 +65,7 @@
         {/if}
         {#if inst.shared}<span class="pill friends">Compartido</span>{/if}
         <span class="dim">{branchLabel}</span>
-        <span class="mono dim small">build {inst.buildid ?? "—"}</span>
+        <span class="mono dim small">{providerOf(inst)?.steamAppId ? "build" : "versión"} {inst.buildid ?? "—"}</span>
         {#if inst.ports.length}<span class="mono dim small">puertos {inst.ports.join(" · ")}</span>{/if}
       </div>
     </div>

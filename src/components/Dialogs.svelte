@@ -43,12 +43,17 @@
     } else if (cur.kind === "share" || cur.kind === "convert") {
       sMode = "cloud"; sCloud = emptyCloud(); sReport = null; uploadId = null;
     } else if (cur.kind === "new") {
-      nProvider = app.providers[0]?.id ?? ""; nName = ""; nBranch = "public"; nCustom = "";
+      nProvider = app.providers[0]?.id ?? ""; nName = ""; nBranch = app.providers[0]?.defaultBranch ?? "public"; nCustom = "";
       nCopy = cur.copyFrom ?? "";
     } else {
       const t = app.instances.find((i) => i.id === cur.id);
       text = cur.kind === "clone" ? `${t?.name ?? ""} (copia)` : t?.name ?? "";
     }
+  });
+  $effect(() => {
+    // al cambiar de juego, se propone su rama por defecto
+    const p = app.providers.find((x) => x.id === nProvider);
+    if (p && !nCopy && !p.branches.some((b) => b.key === nBranch) && nBranch !== CUSTOM) nBranch = p.defaultBranch;
   });
   $effect(() => {
     // al copiar, la rama por defecto es la del original
@@ -61,7 +66,7 @@
   }
   const create = () => guard(async () => {
     const branch = nBranch === CUSTOM ? nCustom.trim() : nBranch;
-    const r = await run(() => api.createInstance(nProvider, nName, branch || "public", nCopy || undefined));
+    const r = await run(() => api.createInstance(nProvider, nName, branch || prov?.defaultBranch || "public", nCopy || undefined));
     if (r) { await refresh(); select(r.id); closeDialog(); }
   });
   const clone = () => guard(async () => {
@@ -137,16 +142,21 @@
         </select>
         {#if nCopy}<span class="hint">Se copian ajustes y mundos del original. Los puertos se reasignan.</span>{/if}
       </label>
-      <label class="field"><span class="lbl">Rama</span>
+      <label class="field"><span class="lbl">{prov?.steamAppId ? "Rama" : "Tipo de servidor"}</span>
         <select bind:value={nBranch}>
           {#each prov?.branches ?? [] as b}<option value={b.key}>{b.label}</option>{/each}
-          <option value={CUSTOM}>Otra rama…</option>
+          {#if prov?.steamAppId}<option value={CUSTOM}>Otra rama…</option>{/if}
         </select>
         {#if nBranch === CUSTOM}<input type="text" class="mono" bind:value={nCustom} placeholder="nombre de la rama" />{/if}
         {#if nCopy && prov && nBranch !== app.instances.find((i) => i.id === nCopy)?.branch}
           <span class="notice small">Los mundos copiados pueden no ser compatibles con otra rama.</span>
         {/if}
       </label>
+      {#if prov?.needsEula}
+        <span class="notice small">Al crear un servidor de Minecraft aceptas el
+          EULA de Minecraft (aka.ms/MinecraftEULA). ServerHub lo marca por ti al iniciar.
+          {#if prov.id === "minecraft"}Si hace falta Java, se descarga solo (Temurin).{/if}</span>
+      {/if}
       <div class="foot">
         <button type="button" onclick={closeDialog}>Cancelar</button>
         <button class="primary" disabled={busy || !nName.trim() || !nProvider}>{busy ? "Creando…" : "Crear"}</button>

@@ -51,7 +51,7 @@
   {#if !sh}
     <div class="card">
       <h3>Comparte este servidor con tus amigos</h3>
-      <p class="dim">Cualquiera del grupo puede prender el servidor en su PC y los demás entran desde Steam como siempre.
+      <p class="dim">Cualquiera del grupo puede prender el servidor en su PC y los demás entran como siempre.
         El mundo se sincroniza solo entre vosotros; no hace falta configurar nada más.</p>
       <div><button class="primary" onclick={() => openDialog({ kind: "share", id: inst.id })} disabled={running}>Compartir con amigos</button>
         {#if running}<span class="hint"> Detén el servidor primero.</span>{/if}</div>
@@ -103,11 +103,11 @@
 
     <div class="card">
       <h3>Cómo se conectan los jugadores</h3>
-      <p class="dim">Tus amigos se unen como siempre desde Steam (invitación o «Unirse a la partida») o con tu IP pública y el puerto
-        <b class="mono">{inst.ports[0] ?? 16261}</b>.</p>
+      <p class="dim">{#if inst.provider === "zomboid"}Tus amigos se unen como siempre desde Steam (invitación o «Unirse a la partida») o con tu IP pública y el puerto
+        <b class="mono">{inst.ports[0] ?? 16261}</b>.{:else}Tus amigos se unen con tu IP pública y el puerto <b class="mono">{inst.ports[0]}</b>.{/if}</p>
       <div class="row">
         <button class="ghost" onclick={showIp}>Mostrar mi IP</button>
-        {#if ip}<span class="mono">{ip}:{inst.ports[0] ?? 16261}</span>{/if}
+        {#if ip}<span class="mono">{ip}:{inst.ports[0] ?? "—"}</span>{/if}
       </div>
     </div>
 

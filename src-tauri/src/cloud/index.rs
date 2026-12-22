@@ -23,6 +23,8 @@ pub fn is_synced_path(rel: &str, n: &str) -> bool {
         ["Server", name, ..] => name.starts_with(n),
         ["Saves", "Multiplayer", d, _, ..] => *d == n || *d == player,
         ["db", f] => *f == format!("{n}.db"),
+        // Minecraft, Bedrock y Terraria: todo cuelga de Worlds/<servidor>.
+        ["Worlds", d, rest @ ..] => *d == n && crate::providers::common::is_synced_rel(rest),
         _ => false,
     }
 }
@@ -107,6 +109,28 @@ pub fn list_synced(data_dir: &Path, n: &str) -> Vec<(String, u64, i64)> {
     let mp = data_dir.join("Saves").join("Multiplayer");
     for d in [n.to_string(), format!("{n}_player")] {
         push_tree(data_dir, &mp.join(d), &mut out);
+    }
+    // Juegos sin Steam: solo mundo, configuración y datos de plugins/mods (nunca programas ni registros).
+    let wd = data_dir.join("Worlds").join(n);
+    if let Ok(rd) = fs::read_dir(&wd) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    if crate::providers::common::is_synced_rel(&[name.as_str(), "x"]) {
+                        push_tree(data_dir, &p, &mut out);
+                    }
+                }
+                Ok(t) if t.is_file() => {
+                    if let Ok(md) = e.metadata() {
+                        let rel = p.strip_prefix(data_dir).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                        out.push((rel, md.len(), mtime_ns(&md)));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     let db = data_dir.join("db").join(format!("{n}.db"));
     if let Ok(md) = fs::metadata(&db) {
@@ -205,6 +229,33 @@ mod tests {
         let p = d.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, c).unwrap();
+    }
+
+    #[test]
+    fn worlds_layout_syncs_world_and_config_but_not_programs() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "Worlds/mc/server.properties", "a");
+        write(r, "Worlds/mc/world/level.dat", "l");
+        write(r, "Worlds/mc/world_nether/DIM-1/r.mca", "n");
+        write(r, "Worlds/mc/plugins/Geyser-Spigot.jar", "jar");
+        write(r, "Worlds/mc/plugins/floodgate/key.pem", "k");
+        write(r, "Worlds/mc/logs/latest.log", "log");
+        write(r, "Worlds/mc/libraries/x.jar", "lib");
+        write(r, "Worlds/mc/bedrock_server", "bin");
+        write(r, "Worlds/otro/server.properties", "x");
+        let (v, _, _) = scan(r, "mc", &IndexCache::default()).unwrap();
+        let paths: Vec<&str> = v.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "Worlds/mc/plugins/floodgate/key.pem",
+                "Worlds/mc/server.properties",
+                "Worlds/mc/world/level.dat",
+                "Worlds/mc/world_nether/DIM-1/r.mca"
+            ]
+        );
+        assert!(!is_synced_path("Worlds/otro/server.properties", "mc"));
     }
 
     #[test]

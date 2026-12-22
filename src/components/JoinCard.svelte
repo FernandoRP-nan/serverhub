@@ -31,7 +31,7 @@
         ({ kind: "error", allowed: false, blocked: false, ports: "", message: String(e) })));
     }
     const s = await run(() => api.getSettings(inst.id));
-    password = s?.Password ?? "";
+    password = s?.Password ?? s?.password ?? "";
   }
   // Se recalcula al cambiar el estado del servidor (p. ej. al quedar listo).
   $effect(() => { inst.status; inst.id; load(); });
@@ -68,14 +68,21 @@
     probe = (await run(() => tunnelMode ? api.probeConnection(tHost, null, tPort) : api.probeConnection(info.publicIp, null, info.udpPort))) ?? null;
     probing = false;
   };
+  const isPz = $derived((info?.game ?? inst.provider) === "zomboid");
+  const proto = $derived((info?.protocol ?? "udp").toUpperCase());
+  /** «UDP 16261-16262» (Zomboid) o «TCP 25565 y UDP 19132» (Minecraft con Geyser). */
+  const portText = $derived(!info ? "" : isPz ? `UDP ${info.port}-${info.udpPort}`
+    : info.udpPort ? `${proto} ${info.port} y UDP ${info.udpPort}` : `${proto} ${info.port}`);
   const routerFailed = $derived(info?.upnpStatus === "failed" || info?.upnpStatus === "disabled");
   const hostHint = $derived(
     info?.cgnatSuspected ? "El proveedor del anfitrión usa CGNAT: no podréis conectar directamente."
-    : info?.doubleRouterSuspected ? "Puede que el anfitrión tenga doble router. Prueba «Usar relé de Steam»."
-    : routerFailed ? "El router del anfitrión no abrió los puertos: debe redirigir los puertos UDP."
-    : "Prueba «Usar relé de Steam»; si sigue sin conectar, el anfitrión debe revisar su Firewall.");
+    : info?.doubleRouterSuspected ? `Puede que el anfitrión tenga doble router.${isPz ? " Prueba «Usar relé de Steam»." : ""}`
+    : routerFailed ? `El router del anfitrión no abrió los puertos: debe redirigir ${portText}.`
+    : isPz ? "Prueba «Usar relé de Steam»; si sigue sin conectar, el anfitrión debe revisar su Firewall."
+    : "El anfitrión debe revisar su Firewall y que el router redirija los puertos.");
   const enableUpnp = async () => {
-    if ((await run(() => api.setSettings(inst.id, { UPnP: "true" }), "UPnP activado")) !== undefined) await load();
+    const v: Record<string, string> = isPz ? { UPnP: "true" } : { upnp: "1" };
+    if ((await run(() => api.setSettings(inst.id, v), "UPnP activado")) !== undefined) await load();
   };
 </script>
 
@@ -100,7 +107,7 @@
           {:else if !fw.allowed}
             <div class="notice small">
               {#if fw.kind === "windows"}El Firewall de Windows puede estar bloqueando las conexiones de tus amigos a Java.
-              {:else}El firewall (firewalld) no permite los puertos UDP {fw.ports}: tus amigos no podrán entrar.{/if}
+              {:else}El firewall (firewalld) no permite los puertos {fw.ports}: tus amigos no podrán entrar.{/if}
               <button onclick={allowFw} disabled={fwBusy}>{fw.kind === "windows" ? "Permitir en el Firewall" : "Abrir puertos"}</button>
             </div>
           {:else}
@@ -112,9 +119,9 @@
         {:else if info.upnpStatus === "ok"}
           <p class="small okt">Router: el juego abrió los puertos ✓</p>
         {:else if info.upnpStatus === "disabled"}
-          <div class="notice small">UPnP está desactivado: abre a mano los puertos UDP {info.port}-{info.udpPort} en el router{info.lanIps[0] ? ` hacia ${info.lanIps[0]}` : ""}.</div>
+          <div class="notice small">UPnP está desactivado: abre a mano los puertos {portText} en el router{info.lanIps[0] ? ` hacia ${info.lanIps[0]}` : ""}.</div>
         {:else}
-          <div class="notice small">El router no confirmó la apertura de puertos (UPnP): actívalo o redirige UDP {info.port}-{info.udpPort} a {info.lanIps[0] ?? "tu IP local"}.</div>
+          <div class="notice small">El router no confirmó la apertura de puertos (UPnP): actívalo o redirige {portText} a {info.lanIps[0] ?? "tu IP local"}.</div>
         {/if}
         {#if info.cgnatSuspected}
           <div class="notice bad small">Tu proveedor usa CGNAT (el router declara {info.gatewayExternalIp}): tus amigos no podrán conectarse directamente.</div>
@@ -128,7 +135,7 @@
       <p class="small dim">Firewall del anfitrión: {fwText[info.firewallStatus]}</p>
     {/if}
 
-    {#if mode === "host" && info.upnpEnabled === false && !tunnelMode}
+    {#if mode === "host" && info.upnpEnabled === false && !tunnelMode && (isPz || info.game === "terraria")}
       <div class="notice small">
         UPnP está desactivado: tus amigos de fuera de tu red quizá no puedan entrar si no abres los puertos en el router.
         <button onclick={enableUpnp} disabled={active} title={active ? "Detén el servidor para activarlo" : ""}>Activar UPnP</button>
@@ -168,13 +175,22 @@
           <li><b>DESMARCA «Usar relé de Steam»</b> (con el túnel se entra por la IP, no por Steam).</li>
         </ol>
       {:else}
+      {#if !isPz}
+      <ol class="small steps">
+        <li>{info.steamHint}</li>
+        <li>Dirección: <b class="mono">{ip ?? "la IP del anfitrión"}</b>, puerto <b class="mono">{info.port}</b>{info.serverPasswordRequired ? ", y la contraseña del servidor" : ""}.</li>
+        {#if info.udpPort}<li>Los jugadores de Bedrock usan el puerto UDP <b class="mono">{info.udpPort}</b> con la misma dirección.</li>{/if}
+        {#if routerFailed}<li>El anfitrión debe abrir {portText} en su router.</li>{/if}
+      </ol>
+      {:else}
       <ol class="small steps">
         <li>En Project Zomboid: <b>Unirse</b> → añadir servidor (Favoritos / Internet).</li>
         <li>Pon la IP {ip ?? "del anfitrión"}, puerto <b class="mono">{info.port}</b>{info.serverPasswordRequired ? ", la contraseña del servidor" : ""}, y tu usuario y contraseña de cuenta del servidor.</li>
         <li>Si no conecta: marca «Usar relé de Steam».{#if routerFailed} El anfitrión debe abrir los puertos UDP <b class="mono">{info.port}</b> y <b class="mono">{info.udpPort}</b> en su router.{/if} {info.steamHint}</li>
       </ol>
       {/if}
-      {#if mode === "guest"}
+      {/if}
+      {#if mode === "guest" && isPz}
         <div class="row">
           <button onclick={runProbe} disabled={probing || !(ip || tunnelMode)}>{probing ? "Probando…" : "Probar conexión"}</button>
           {#if probe?.public?.ok}
