@@ -57,6 +57,9 @@ pub struct ServerInstance {
     /// Memoria del servidor en GB solo para este PC (`None` = automática). No se sincroniza.
     #[serde(default)]
     pub memory_gb: Option<u32>,
+    /// ServerHub no abre los puertos por UPnP (solo juegos distintos de Project Zomboid, que lo hace él mismo).
+    #[serde(default)]
+    pub upnp_off: bool,
     pub created_at: DateTime<Utc>,
     /// Presente si el servidor se comparte con amigos (carpeta de Syncthing).
     #[serde(default)]

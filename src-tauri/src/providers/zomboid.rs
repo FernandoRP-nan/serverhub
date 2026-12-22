@@ -70,6 +70,13 @@ impl GameProvider for Zomboid {
     fn steam_app_id(&self) -> Option<u32> {
         Some(380870)
     }
+    /// Dos puertos UDP consecutivos (DefaultPort y UDPPort deben coincidir con los públicos).
+    fn tunnel_spec(&self) -> Option<TunnelSpec> {
+        Some(TunnelSpec { proto: Protocol::Udp, count: 2 })
+    }
+    fn tunnel_port_values(&self, port: u16) -> HashMap<String, String> {
+        HashMap::from([("DefaultPort".to_string(), port.to_string()), ("UDPPort".to_string(), port.saturating_add(1).to_string())])
+    }
     fn known_branches(&self) -> Vec<BranchInfo> {
         vec![
             BranchInfo {
@@ -644,6 +651,7 @@ mod tests {
             auto_update_on_start: false,
             extra_args: vec![],
             memory_gb: None,
+            upnp_off: false,
             created_at: Utc::now(),
             shared: None,
         }

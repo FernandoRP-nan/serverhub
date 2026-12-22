@@ -81,8 +81,9 @@
     : isPz ? "Prueba «Usar relé de Steam»; si sigue sin conectar, el anfitrión debe revisar su Firewall."
     : "El anfitrión debe revisar su Firewall y que el router redirija los puertos.");
   const enableUpnp = async () => {
-    const v: Record<string, string> = isPz ? { UPnP: "true" } : { upnp: "1" };
-    if ((await run(() => api.setSettings(inst.id, v), "UPnP activado")) !== undefined) await load();
+    const v: Record<string, string> = { UPnP: "true" };
+    const r = await run(() => (isPz ? api.setSettings(inst.id, v) : api.updateInstanceSettings(inst.id, { autoUpnp: true })), "UPnP activado");
+    if (r !== undefined) await load();
   };
 </script>
 
@@ -135,11 +136,11 @@
       <p class="small dim">Firewall del anfitrión: {fwText[info.firewallStatus]}</p>
     {/if}
 
-    {#if mode === "host" && info.upnpEnabled === false && !tunnelMode && (isPz || info.game === "terraria")}
+    {#if mode === "host" && info.upnpEnabled === false && !tunnelMode}
       <div class="notice small">
         UPnP está desactivado: tus amigos de fuera de tu red quizá no puedan entrar si no abres los puertos en el router.
-        <button onclick={enableUpnp} disabled={active} title={active ? "Detén el servidor para activarlo" : ""}>Activar UPnP</button>
-        {#if active}<span class="hint">Detén el servidor para activarlo.</span>{/if}
+        <button onclick={enableUpnp} disabled={active && isPz} title={active && isPz ? "Detén el servidor para activarlo" : ""}>Activar UPnP</button>
+        {#if active}<span class="hint">{isPz ? "Detén el servidor para activarlo." : "Se aplica al volver a iniciarlo."}</span>{/if}
       </div>
     {/if}
 
@@ -171,8 +172,14 @@
       {/if}
       {#if tunnelMode}
         <ol class="small steps">
+          {#if isPz}
           <li>En Project Zomboid: <b>Unirse</b> → añadir servidor → IP <b class="mono">{tHost}</b>, puerto <b class="mono">{tPort}</b>{info.serverPasswordRequired ? ", la contraseña del servidor" : ""}, y tu usuario y contraseña de cuenta.</li>
           <li><b>DESMARCA «Usar relé de Steam»</b> (con el túnel se entra por la IP, no por Steam).</li>
+          {:else}
+          <li>{info.steamHint}</li>
+          <li>Dirección: <b class="mono">{tHost}</b>, puerto <b class="mono">{tPort}</b>{info.serverPasswordRequired ? ", y la contraseña del servidor" : ""}.</li>
+          {#if info.udpPort}<li class="dim">Los jugadores de Bedrock (UDP {info.udpPort}) no pasan por el túnel: necesitan puertos abiertos en el router.</li>{/if}
+          {/if}
         </ol>
       {:else}
       {#if !isPz}

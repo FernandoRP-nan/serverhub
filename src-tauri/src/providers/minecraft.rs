@@ -146,8 +146,11 @@ impl GameProvider for Minecraft {
     fn protocol(&self) -> Protocol {
         Protocol::Tcp
     }
-    fn supports_tunnel(&self) -> bool {
-        false
+    fn tunnel_spec(&self) -> Option<TunnelSpec> {
+        Some(TunnelSpec { proto: Protocol::Tcp, count: 1 })
+    }
+    fn tunnel_port_values(&self, port: u16) -> HashMap<String, String> {
+        HashMap::from([("server-port".to_string(), port.to_string())])
     }
     fn needs_eula(&self) -> bool {
         true
@@ -388,7 +391,7 @@ mod tests {
         ServerInstance {
             id: "x".into(), name: "Mi mundo".into(), provider: "minecraft".into(), installation_id: "i".into(),
             server_name: "mi_mundo".into(), data_dir: dir.to_path_buf(), admin_password: "pw".into(), auto_update_on_start: false,
-            extra_args: vec![], memory_gb: None, created_at: chrono::Utc::now(), shared: None,
+            extra_args: vec![], memory_gb: None, upnp_off: false, created_at: chrono::Utc::now(), shared: None,
         }
     }
 

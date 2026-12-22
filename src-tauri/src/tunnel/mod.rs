@@ -1,5 +1,6 @@
 //! Túnel integrado (playit.gg): cualquiera puede alojar y todos entran aunque haya CGNAT / doble NAT.
-//! El dueño vincula su cuenta de playit una vez; el túnel (2 puertos UDP) se comparte con el grupo
+//! El dueño vincula su cuenta de playit una vez; el túnel (su forma depende del juego: 2 puertos UDP en
+//! Project Zomboid, 1 TCP en Minecraft Java y Terraria, 1 UDP en Bedrock) se comparte con el grupo
 //! (`tunnel.json` en la nube e invitación) y quien aloja ejecuta el agente mientras el servidor corre.
 
 pub mod agent;
@@ -8,10 +9,11 @@ pub mod api;
 use crate::cloud::manager::is_cloud;
 use crate::commands::AppState;
 use crate::models::{Config, ServerInstance, SharedRole};
+use crate::providers::TunnelSpec;
 use crate::util::serverhub_root;
 use api::{ApiErr, PlayitApi};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -405,23 +407,28 @@ impl TunnelManager {
     /// Vincula (si hace falta), crea o reutiliza el túnel, ajusta los puertos del servidor y lo comparte con el grupo.
     pub async fn pair(&self, id: &str) -> Res<TunnelView> {
         let inst = self.st().cloud.instance(id)?;
-        if !self.st().registry.get(&inst.provider).map(|p| p.supports_tunnel()).unwrap_or(false) {
-            return Err("El túnel de playit todavía solo funciona con Project Zomboid. Para este juego abre el puerto en tu router.".into());
-        }
+        let spec = self
+            .st()
+            .registry
+            .get(&inst.provider)
+            .ok()
+            .and_then(|p| p.tunnel_spec())
+            .ok_or("El túnel de playit no está disponible para este juego. Abre el puerto en tu router.")?;
         let v = self.st().store.read(|c| view_for(c, &inst));
         if !v.can_pair {
             return Err("Solo quien creó el grupo puede configurar el túnel".into());
         }
         let group = group_of(&inst)?;
         self.cancel.lock().unwrap().remove(id);
-        let res = self.pair_inner(id, &inst, &group).await;
+        let res = self.pair_inner(id, &inst, &group, spec).await;
         self.cancel.lock().unwrap().remove(id);
         let _ = self.st().cloud.refresh(Some(id.to_string())).await;
         res?;
         Ok(self.st().store.read(|c| view_for(c, &inst)))
     }
 
-    async fn pair_inner(&self, id: &str, inst: &ServerInstance, group: &str) -> Res<()> {
+    async fn pair_inner(&self, id: &str, inst: &ServerInstance, group: &str, spec: TunnelSpec) -> Res<()> {
+        let proto = spec.proto.as_str();
         agent::binary()?;
         if agent::check_error().is_none() {
             // Si la comprobación aún no terminó o falló, se repite aquí (bloqueante y breve).
@@ -459,7 +466,7 @@ impl TunnelManager {
         let agent_id = api.agent_id().await.map_err(explain)?;
         let name = tunnel_name(group);
         let known = self.conf(group).info.tunnel_id;
-        let is_ours = |t: &api::TunnelSummary| (t.id == known || t.name == name) && t.port_type == "udp" && t.port_count >= 2;
+        let is_ours = |t: &api::TunnelSummary| (t.id == known || t.name == name) && t.port_type == proto && t.port_count >= spec.count;
         let mut tunnel = api.list_tunnels().await.map_err(explain)?.into_iter().find(is_ours);
         // Un túnel atado a otro agente (p. ej. una vinculación anterior) no llegaría a este PC: se reapunta o se recrea.
         if let Some(t) = tunnel.clone().filter(|t| t.origin_agent_id.as_deref().is_some_and(|a| a != agent_id)) {
@@ -475,7 +482,7 @@ impl TunnelManager {
         if tunnel.is_none() && !api.list_tunnels().await.map_err(explain)?.iter().any(is_ours) {
             let mut attempt = 0;
             loop {
-                match api.create_tunnel(&agent_id, &name).await {
+                match api.create_tunnel(&agent_id, &name, proto, spec.count).await {
                     Ok(_) => break,
                     // El agente acaba de registrarse: playit puede tardar unos segundos en aceptarlo.
                     Err(ApiErr::Fail(f)) if f == "AgentVersionTooOld" && attempt < 4 => {
@@ -517,28 +524,30 @@ impl TunnelManager {
             host,
             hostname: ready.hostname.clone().unwrap_or_default(),
             port,
-            udp_port: port.saturating_add(1),
+            udp_port: if spec.count >= 2 { port.saturating_add(1) } else { 0 },
         };
         let i2 = info.clone();
         self.save_info(group, move |x| *x = i2)?;
         self.progress(id, "Ajustando los puertos del servidor…", None);
-        self.apply_ports(id, inst, &info).await.map_err(|e| format!("El túnel está listo, pero no se pudieron ajustar los puertos del servidor: {e}. Pulsa «Vincular» otra vez para reintentar."))?;
+        self.apply_ports(id, inst, &info, spec).await.map_err(|e| format!("El túnel está listo, pero no se pudieron ajustar los puertos del servidor: {e}. Pulsa «Vincular» otra vez para reintentar."))?;
         self.st().cloud.put_tunnel_file(id, &info).await.map_err(|e| format!("No se pudo compartir el túnel con el grupo: {e}"))?;
         self.progress(id, "Listo", None);
         Ok(())
     }
 
-    /// DefaultPort / UDPPort del servidor = puertos públicos del túnel (PZ exige que coincidan).
-    async fn apply_ports(&self, id: &str, inst: &ServerInstance, info: &TunnelInfo) -> Res<()> {
-        let current = {
+    /// Los puertos del servidor = puertos públicos del túnel (el agente reenvía a la misma cifra).
+    async fn apply_ports(&self, id: &str, inst: &ServerInstance, info: &TunnelInfo, spec: TunnelSpec) -> Res<()> {
+        let (current, values) = {
             let s = self.st();
-            s.registry.get(&inst.provider).ok().and_then(|p| p.connection_info(inst))
+            let p = s.registry.get(&inst.provider)?;
+            (p.connection_info(inst), p.tunnel_port_values(info.port))
         };
-        if current.map(|c| (c.port, c.udp_port)) == Some((info.port, info.udp_port)) {
+        let same = |c: &crate::providers::ConnectionInfo| c.port == info.port && (spec.count < 2 || c.udp_port == info.udp_port);
+        if current.map(|c| same(&c)) == Some(true) {
             return Ok(());
         }
         let app = self.app.clone();
-        let (inst2, values) = (inst.clone(), HashMap::from([("DefaultPort".to_string(), info.port.to_string()), ("UDPPort".to_string(), info.udp_port.to_string())]));
+        let inst2 = inst.clone();
         self.st()
             .cloud
             .edit_config(id, move || {

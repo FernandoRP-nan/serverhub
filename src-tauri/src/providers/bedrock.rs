@@ -128,8 +128,11 @@ impl GameProvider for Bedrock {
     fn uses_memory(&self) -> bool {
         false
     }
-    fn supports_tunnel(&self) -> bool {
-        false
+    fn tunnel_spec(&self) -> Option<TunnelSpec> {
+        Some(TunnelSpec { proto: Protocol::Udp, count: 1 })
+    }
+    fn tunnel_port_values(&self, port: u16) -> HashMap<String, String> {
+        HashMap::from([("server-port".to_string(), port.to_string())])
     }
     fn needs_eula(&self) -> bool {
         true
