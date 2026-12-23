@@ -160,6 +160,7 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::list_config_files,
+            commands::list_game_versions,
             commands::list_mods,
             commands::add_mod_files,
             commands::add_mod_url,
