@@ -9,6 +9,7 @@ mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
+mod metrics;
 mod mods;
 mod models;
 mod netdiag;
@@ -79,6 +80,7 @@ pub fn run() {
             history::spawn_loop(app.handle().clone());
             app.manage(remote::RemoteManager::new(app.handle().clone()));
             app.state::<remote::RemoteManager>().spawn_start(app.handle());
+            metrics::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -163,6 +165,7 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::list_config_files,
+            commands::list_game_versions,
             commands::list_mods,
             commands::add_mod_files,
             commands::add_mod_url,
@@ -243,6 +246,7 @@ pub fn run() {
             remote::remote_get,
             remote::remote_set,
             remote::remote_regenerate,
+            metrics::get_metrics,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

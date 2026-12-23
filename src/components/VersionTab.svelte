@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, events } from "../lib/api";
   import { run, isActive, providerOf, refreshOne, repair } from "../lib/store.svelte";
   import type { InstanceInfo, UpdateStatus } from "../lib/types";
+  import McVersion from "./McVersion.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
   let busy = $state(false);
@@ -18,14 +19,18 @@
 
   const CUSTOM = "__custom";
   // svelte-ignore state_referenced_locally
-  let pick = $state(inst.branch);
+  let pick = $state(inst.branch.split(":")[0]);
+  // svelte-ignore state_referenced_locally
+  let ver = $state(inst.branch.split(":")[1] ?? "");
   let custom = $state("");
   let ack = $state(false);
-  const target = $derived((pick === CUSTOM ? custom.trim() : pick) || inst.branch);
+  const instBase = $derived(inst.branch.split(":")[0]);
+  const target = $derived((pick === CUSTOM ? custom.trim() : pick + (ver ? `:${ver}` : "")) || inst.branch);
+  $effect(() => { pick; untrack(() => { if (pick !== instBase) ver = ""; }); });
   const branchChanged = $derived(target !== inst.branch);
 
   $effect(() => {
-    if (prov && !prov.branches.some((b) => b.key === inst.branch) && pick === inst.branch) {
+    if (prov && !prov.branches.some((b) => b.key === instBase) && pick === instBase) {
       pick = CUSTOM; custom = inst.branch;
     }
   });
@@ -70,7 +75,7 @@
   <div class="card">
     <h3>Instalación</h3>
     <dl>
-      <dt>{steam ? "Rama" : "Tipo"}</dt><dd>{prov?.branches.find((b) => b.key === inst.branch)?.label ?? inst.branch} <span class="mono dim small">({inst.branch})</span></dd>
+      <dt>{steam ? "Rama" : "Tipo"}</dt><dd>{prov?.branches.find((b) => b.key === instBase)?.label ?? instBase}{inst.branch.includes(":") ? ` · Minecraft ${inst.branch.split(":")[1]}` : ""} <span class="mono dim small">({inst.branch})</span></dd>
       <dt>{steam ? "Build" : "Versión"}</dt><dd class="mono">{inst.buildid ?? "no instalado"}</dd>
       <dt>Carpeta</dt><dd class="mono small">{inst.installPath}{#if !inst.installManaged} <span class="dim">(externa)</span>{/if}</dd>
     </dl>
@@ -121,6 +126,7 @@
       </select>
       {#if pick === CUSTOM}<input class="grow mono" type="text" placeholder="nombre de la rama" bind:value={custom} />{/if}
     </div>
+    <McVersion provider={inst.provider} base={pick} bind:value={ver} disabled={locked || updating} />
     <label class="row small"><input type="checkbox" bind:checked={ack} /> Entiendo que mis mundos podrían dejar de funcionar</label>
     <div class="row">
       <button class="danger" disabled={!branchChanged || !ack || locked || updating} onclick={changeBranch}>Cambiar a «{target}»</button>

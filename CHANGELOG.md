@@ -1,11 +1,19 @@
 # Cambios
 
-## 0.10.0
+## 0.12.0
 - **Control desde el celular:** engranaje ⚙ → «Control desde el celular…». ServerHub sirve una página en tu red local; desde el navegador del celular ves tus servidores, cuántos jugadores hay y quién ha entrado en la sesión, y puedes encender, reiniciar y apagar.
   - **Desactivado de fábrica.** Al activarlo se crea un código de acceso aleatorio; sin él la API no responde. «Generar un código nuevo» invalida el anterior al instante.
   - Solo atiende a equipos de redes privadas (Wi‑Fi de casa o VPN como Tailscale), nunca a internet abierto aunque se abra el puerto en el router. Tras 5 códigos erróneos bloquea esa dirección 5 minutos.
   - Apagar, suspender o hibernar la PC es un permiso aparte, también desactivado. Detener y reiniciar avisan 30 s a los jugadores y se pueden cancelar desde el celular.
   - Límites: la conexión es HTTP sin cifrar (úsala en tu Wi‑Fi o por VPN); ServerHub y la PC deben estar encendidos; los nombres son los que han entrado desde que arrancó la sesión.
+## 0.11.0
+- **Pestaña «Rendimiento»** en cada servidor: gráficas de procesador, memoria y jugadores de la última hora, medidas cada 5 segundos mientras el servidor está en marcha.
+- **Alerta de servidor lento:** si el procesador pasa del 90 % o la memoria del equipo del 92 % durante un minuto seguido, ServerHub avisa con una notificación y un mensaje en la pestaña, con consejos para arreglarlo.
+
+## 0.10.0
+- **Minecraft: Fabric, Forge y NeoForge** como nuevos tipos de servidor, con su carpeta `mods/` gestionada desde la pestaña «Mods». Fabric: versiones estables de Minecraft. Forge: desde 1.17.1. NeoForge: desde 1.20.2. Forge y NeoForge se instalan con su instalador oficial (descarga Minecraft y bibliotecas; tarda unos minutos).
+- **Elegir la versión de Minecraft** (también anteriores) en Vanilla, Paper, «Java + Bedrock», Fabric, Forge y NeoForge, al crear el servidor y desde la pestaña Versión. Sin elegir, se usa la última.
+- **Java adecuado por versión:** los Minecraft que piden Java 8 o 17 ya no se ejecutan con un Java más nuevo; ServerHub descarga el Java exacto (Temurin) si falta.
 
 ## 0.9.0
 - **Pestaña «Mods»** en cada servidor: ver, añadir, activar/desactivar y quitar mods y plugins sin tocar carpetas.
