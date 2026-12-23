@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.17.0
+- **Plugins y mods sincronizados con el grupo:** en servidores compartidos, los `.jar` de `plugins/` y `mods/` (y los desactivados) viajan con el mundo, igual que sus configuraciones, para que cualquiera pueda alojar. Geyser y Floodgate no se sincronizan: ServerHub los instala en cada PC.
+- **Exportar paquete para jugadores:** desde la pestaña Mods, un `.zip` con los mods activos y un LEEME con el cargador, la versión y los pasos (Fabric, Forge, NeoForge, tModLoader; en Zomboid, la lista del Workshop).
+- **Buscador de mods y plugins** (Modrinth) dentro de la pestaña Mods: solo muestra lo compatible con la versión de Minecraft y el cargador del servidor, instala las dependencias obligatorias, comprueba la firma de la descarga y reemplaza la versión anterior del mismo mod.
+
 ## 0.16.0
 - **Copias de seguridad en todos los juegos:** nueva pestaña «Copias». Guarda el mundo, la configuración y los plugins en un `.zip` por copia (carpeta de ServerHub, «Abrir carpeta» desde la pestaña).
   - **Automáticas** (activadas de fábrica): cada hora con el servidor encendido (configurable, 15 min a 12 h), y al detenerse o caerse. Si nada cambió no se repite. Se conservan las últimas 10 automáticas; las manuales nunca se borran solas.

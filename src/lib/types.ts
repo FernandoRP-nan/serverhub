@@ -285,9 +285,10 @@ export interface ConfigDoc { id: string; label: string; fileId: string; sections
 export interface ModItem { key: string; name: string; enabled: boolean; size: number; group: string; locked: boolean }
 export interface ModGroup { id: string; label: string; hint: string; placeholder: string }
 export interface ModsView {
-  kind: "files" | "ids" | "none"; note: string; folder: string | null; ext: string; canToggle: boolean;
+  kind: "files" | "ids" | "none"; note: string; folder: string | null; ext: string; canToggle: boolean; canSearch: boolean; canExport: boolean; mcVersion: string | null;
   groups: ModGroup[]; items: ModItem[];
 }
+export interface ModHit { projectId: string; title: string; description: string; author: string; downloads: number }
 
 export interface DiscordView { hasWebhook: boolean; hint: string; onOpen: boolean; onClose: boolean; onCrash: boolean }
 export interface MetricSample { t: number; cpu: number; ramMb: number; players: number | null }

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { save } from "@tauri-apps/plugin-dialog";
   import { api } from "../lib/api";
-  import { run, isActive } from "../lib/store.svelte";
-  import type { InstanceInfo, ModItem, ModsView } from "../lib/types";
+  import { run, isActive, toast } from "../lib/store.svelte";
+  import type { InstanceInfo, ModHit, ModItem, ModsView } from "../lib/types";
 
   let { inst }: { inst: InstanceInfo } = $props();
   let view = $state<ModsView | null>(null);
@@ -67,6 +68,30 @@
     const r = await act(() => api.addModId(inst.id, g, v));
     if (r !== undefined || !view) ids[g] = "";
   }
+  // --- buscador (Modrinth) ---
+  let q = $state("");
+  let hits = $state<ModHit[] | null>(null);
+  let searching = $state(false);
+  let installing = $state<string | null>(null);
+  async function doSearch() {
+    searching = true;
+    const r = await run(() => api.searchMods(inst.id, q));
+    searching = false;
+    if (r) hits = r;
+  }
+  async function installHit(h: ModHit) {
+    installing = h.projectId;
+    const r = await act(() => api.installModProject(inst.id, h.projectId));
+    installing = null;
+    if (r) toast(`Instalado: ${r.join(", ")}`, "ok");
+  }
+  // --- paquete para jugadores ---
+  async function exportPack() {
+    const dest = await save({ title: "Guardar el paquete de mods", defaultPath: `${inst.name} - mods.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    if (typeof dest !== "string") return;
+    await run(() => api.exportModPack(inst.id, dest), "Paquete guardado");
+  }
+  const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : `${n}`);
   const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 </script>
 
@@ -84,6 +109,7 @@
         <span class="dim small">{enabledCount} activo(s)</span>
         <span class="grow"></span>
         {#if view.items.length > 6}<input type="text" placeholder="Buscar…" bind:value={filter} style="width:160px" />{/if}
+        {#if view.canExport}<button class="ghost" onclick={exportPack} title="Un .zip con lo que cada jugador debe instalar">Exportar paquete para jugadores</button>{/if}
         {#if view.folder}<button class="ghost" onclick={() => run(() => api.openFolder(view!.folder!))}>Abrir carpeta</button>{/if}
       </div>
       <div class="add">
@@ -92,6 +118,28 @@
         <button class="primary" onclick={addUrl} disabled={locked || busy || !url.trim()}>{busy ? "Descargando…" : "Descargar y añadir"}</button>
       </div>
       <p class="hint">También puedes arrastrar archivos .{view.ext} a esta ventana.</p>
+      {#if view.canSearch}
+        <div class="find">
+          <b>Buscar en Modrinth</b>
+          <span class="dim small">Solo lo compatible con Minecraft {view.mcVersion}; las dependencias obligatorias se instalan solas.</span>
+          <div class="add">
+            <input type="text" placeholder="Nombre o tema (vacío = los más descargados)" bind:value={q} disabled={searching}
+              onkeydown={(e) => e.key === "Enter" && doSearch()} />
+            <button onclick={doSearch} disabled={searching}>{searching ? "Buscando…" : "Buscar"}</button>
+          </div>
+          {#if hits}
+            <div class="list">
+              {#each hits as h (h.projectId)}
+                <div class="item">
+                  <div class="nm"><span class="n">{h.title}</span>
+                    <span class="dim small">{h.author} · {fmt(h.downloads)} descargas · {h.description}</span></div>
+                  <button class="primary" onclick={() => installHit(h)} disabled={locked || busy}>{installing === h.projectId ? "Instalando…" : "Instalar"}</button>
+                </div>
+              {:else}<div class="empty">Sin resultados para esta versión.</div>{/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       <div class="list">
         {#each shown as m (m.key)}
           <div class="item" class:off={!m.enabled}>
@@ -131,7 +179,7 @@
       {/each}
     {/if}
 
-    <p class="hint">{view.note}{inst.shared ? " En un servidor compartido, quien lo aloje necesita tener los mismos mods." : ""}</p>
+    <p class="hint">{view.note}{inst.shared ? " En un servidor compartido, los plugins y mods viajan con el grupo (menos Geyser y Floodgate, que instala ServerHub)." : ""}</p>
   {/if}
   {#if drop}<div class="dz">Suelta los archivos para añadirlos</div>{/if}
 </div>
@@ -154,5 +202,6 @@
   .pane.drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
   .dz { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600;
     background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+  .find { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 </style>

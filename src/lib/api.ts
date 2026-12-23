@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
-  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView,
+  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView, ModHit,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
   DiscordView, MetricsView, ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
@@ -27,6 +27,9 @@ export const api = {
   writeConfigFile: (id: string, fileId: string, content: string) =>
     invoke<void>("write_config_file", { id, fileId, content }),
   listGameVersions: (provider: string, branch: string) => invoke<string[]>("list_game_versions", { provider, branch }),
+  searchMods: (id: string, query: string) => invoke<ModHit[]>("search_mods", { id, query }),
+  installModProject: (id: string, projectId: string) => invoke<string[]>("install_mod_project", { id, projectId }),
+  exportModPack: (id: string, dest: string) => invoke<number>("export_mod_pack", { id, dest }),
   listMods: (id: string) => invoke<ModsView>("list_mods", { id }),
   addModFiles: (id: string, paths: string[]) => invoke<number>("add_mod_files", { id, paths }),
   addModUrl: (id: string, url: string) => invoke<string>("add_mod_url", { id, url }),
