@@ -15,9 +15,11 @@ mod models;
 mod netdiag;
 mod netprobe;
 mod orphan;
+mod players;
 mod process;
 mod providers;
 mod remote;
+mod scheduled;
 mod sharing;
 mod steam;
 mod world_import;
@@ -81,6 +83,7 @@ pub fn run() {
             app.manage(remote::RemoteManager::new(app.handle().clone()));
             app.state::<remote::RemoteManager>().spawn_start(app.handle());
             metrics::spawn_loop(app.handle().clone());
+            scheduled::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -247,6 +250,14 @@ pub fn run() {
             remote::remote_set,
             remote::remote_regenerate,
             metrics::get_metrics,
+            players::get_players,
+            players::refresh_players,
+            players::player_action,
+            scheduled::get_schedule,
+            scheduled::set_schedule,
+            scheduled::run_quick,
+            scheduled::send_announcement,
+            scheduled::run_task_now,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")
