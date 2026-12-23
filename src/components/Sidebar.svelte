@@ -4,8 +4,10 @@
   import { app, select, openDialog, providerOf, run } from "../lib/store.svelte";
   import { updater, checkForUpdate } from "../lib/updater.svelte";
   import StatusDot from "./StatusDot.svelte";
+  import RemotePanel from "./RemotePanel.svelte";
 
   let gearOpen = $state(false);
+  let remoteOpen = $state(false);
   let autostart = $state(false);
   onMount(async () => { autostart = (await run(api.getAutostart)) ?? false; });
   async function toggleAutostart() {
@@ -65,6 +67,7 @@
           <span>Iniciar con el sistema</span>
         </label>
         <span class="hint">Arranca minimizado en la bandeja.</span>
+        <button onclick={() => { remoteOpen = true; gearOpen = false; }}>Control desde el celular…</button>
         <hr />
         <span class="hint">ServerHub {updater.version ? `v${updater.version}` : ""}</span>
         <button onclick={() => checkForUpdate(false)} disabled={updater.checking || updater.installing}>
@@ -74,6 +77,8 @@
     {/if}
   </div>
 </aside>
+
+{#if remoteOpen}<RemotePanel onclose={() => (remoteOpen = false)} />{/if}
 
 {#if menuId}
   <div class="menu" style="left:{menuPos.x}px;top:{menuPos.y}px">

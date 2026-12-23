@@ -439,6 +439,11 @@ fn prune(app: &AppHandle, id: &str) {
     }
 }
 
+/// Nombres de jugadores vistos en la sesión en marcha de esta PC (los que han entrado desde que arrancó).
+pub fn active_players(id: &str) -> Vec<String> {
+    live().lock().unwrap().active.get(id).map(|s| s.players.clone()).unwrap_or_default()
+}
+
 /// Escribe una línea en el registro de la sesión en marcha.
 pub fn write_session_line(id: &str, line: &str) {
     let mut l = live().lock().unwrap();

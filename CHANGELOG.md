@@ -1,9 +1,16 @@
 # Cambios
 
-## 0.15.0
+## 0.16.0
 - **Plugins y mods sincronizados con el grupo:** en servidores compartidos, los `.jar` de `plugins/` y `mods/` (y los desactivados) viajan con el mundo, igual que sus configuraciones, para que cualquiera pueda alojar. Geyser y Floodgate no se sincronizan: ServerHub los instala en cada PC.
 - **Exportar paquete para jugadores:** desde la pestaña Mods, un `.zip` con los mods activos y un LEEME con el cargador, la versión y los pasos (Fabric, Forge, NeoForge, tModLoader; en Zomboid, la lista del Workshop).
 - **Buscador de mods y plugins** (Modrinth) dentro de la pestaña Mods: solo muestra lo compatible con la versión de Minecraft y el cargador del servidor, instala las dependencias obligatorias, comprueba la firma de la descarga y reemplaza la versión anterior del mismo mod.
+
+## 0.15.0
+- **Control desde el celular:** engranaje ⚙ → «Control desde el celular…». ServerHub sirve una página en tu red local; desde el navegador del celular ves tus servidores, cuántos jugadores hay y quién ha entrado en la sesión, y puedes encender, reiniciar y apagar.
+  - **Desactivado de fábrica.** Al activarlo se crea un código de acceso aleatorio; sin él la API no responde. «Generar un código nuevo» invalida el anterior al instante.
+  - Solo atiende a equipos de redes privadas (Wi‑Fi de casa o VPN como Tailscale), nunca a internet abierto aunque se abra el puerto en el router. Tras 5 códigos erróneos bloquea esa dirección 5 minutos.
+  - Apagar, suspender o hibernar la PC es un permiso aparte, también desactivado. Detener y reiniciar avisan 30 s a los jugadores y se pueden cancelar desde el celular.
+  - Límites: la conexión es HTTP sin cifrar (úsala en tu Wi‑Fi o por VPN); ServerHub y la PC deben estar encendidos; los nombres son los que han entrado desde que arrancó la sesión.
 
 ## 0.14.0
 - **Avisos en Discord:** nueva pestaña «Discord» en cada servidor. Pega un webhook de tu canal y ServerHub publica un mensaje cuando el servidor **abre** (con la dirección para entrar: túnel de playit o IP pública y puerto), **cierra** o **se cae** (con el motivo). Cada aviso se activa por separado y hay un botón «Enviar prueba». El webhook se guarda solo en esta PC y la interfaz nunca lo muestra completo.
