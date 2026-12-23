@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.13.0
+- **Pestaña «Jugadores»:** quién está conectado, y expulsar (con motivo), bloquear, dar o quitar permisos de administrador y manejar la lista blanca sin escribir comandos. También por nombre, para quien no está conectado, y con las listas guardadas del servidor (lista blanca, administradores y bloqueados).
+  - **Minecraft: Java:** expulsar, bloquear y desbloquear, administradores y lista blanca (con interruptor para activarla).
+  - **Minecraft: Bedrock:** expulsar, administradores y lista blanca (Bedrock no tiene comando de bloqueo).
+  - **Terraria:** expulsar y bloquear; los bloqueos se quitan con el servidor detenido.
+  - **Project Zomboid:** expulsar, bloquear, desbloquear, administrador y lista blanca (no se pueden mostrar las listas guardadas).
+- **Pestaña «Programado»:** botones rápidos según el juego (guardar el mundo, día, noche, clima, lluvia…) y anuncios a todos los jugadores. Además, tareas programadas que corren solas mientras el servidor está encendido en esta PC: un anuncio, un botón o un comando cada cierto tiempo o cada día a una hora.
+
 ## 0.11.0
 - **Pestaña «Rendimiento»** en cada servidor: gráficas de procesador, memoria y jugadores de la última hora, medidas cada 5 segundos mientras el servidor está en marcha.
 - **Alerta de servidor lento:** si el procesador pasa del 90 % o la memoria del equipo del 92 % durante un minuto seguido, ServerHub avisa con una notificación y un mensaje en la pestaña, con consejos para arreglarlo.
