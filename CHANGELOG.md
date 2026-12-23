@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.17.1
+- Con ventanas estrechas, la barra de pestañas del servidor se desplaza en horizontal y se llega a todas (antes la última quedaba cortada).
+- La pestaña «Rendimiento» tiene el mismo margen que las demás.
+- En «Versión», el botón de cambio de tipo muestra el nombre del tipo (p. ej. «Fabric (mods) · 1.21.4») y no su clave interna.
+
 ## 0.17.0
 - **Plugins y mods sincronizados con el grupo:** en servidores compartidos, los `.jar` de `plugins/` y `mods/` (y los desactivados) viajan con el mundo, igual que sus configuraciones, para que cualquiera pueda alojar. Geyser y Floodgate no se sincronizan: ServerHub los instala en cada PC.
 - **Exportar paquete para jugadores:** desde la pestaña Mods, un `.zip` con los mods activos y un LEEME con el cargador, la versión y los pasos (Fabric, Forge, NeoForge, tModLoader; en Zomboid, la lista del Workshop).
