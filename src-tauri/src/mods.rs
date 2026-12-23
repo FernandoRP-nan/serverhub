@@ -396,9 +396,7 @@ pub fn export_pack(p: &dyn GameProvider, inst: &ServerInstance, install: &Instal
     let base = crate::installer::split_branch(&install.branch).0.to_string();
     let opts = zip::write::SimpleFileOptions::default();
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
-    let readme;
-    let names: Vec<String>;
-    match lay {
+    let (readme, names): (String, Vec<String>) = match lay {
         Layout::None(m) => return Err(m.to_string()),
         Layout::Ids => {
             let vals = providers::read_settings(p, inst);
@@ -412,8 +410,9 @@ pub fn export_pack(p: &dyn GameProvider, inst: &ServerInstance, install: &Instal
             lines.push(String::new());
             lines.push("IDs de mod (el servidor los activa solos; en el juego se activan en «Mods»):".into());
             lines.extend(mods.iter().map(|i| format!("  {i}")));
-            names = ws.iter().chain(mods.iter()).cloned().collect();
-            readme = pack_readme(&inst.name, "Project Zomboid", &ver, "Suscríbete en Steam a los elementos del Workshop indicados y activa los mismos mods al crear tu partida.", &names) + "\n" + &lines.join("\n") + "\n";
+            let names: Vec<String> = ws.iter().chain(mods.iter()).cloned().collect();
+            let readme = pack_readme(&inst.name, "Project Zomboid", &ver, "Suscríbete en Steam a los elementos del Workshop indicados y activa los mismos mods al crear tu partida.", &names) + "\n" + &lines.join("\n") + "\n";
+            (readme, names)
         }
         Layout::Files { dir, ext, enabled_json, .. } => {
             if !matches!(base.as_str(), "fabric" | "forge" | "neoforge") && !*enabled_json {
@@ -441,15 +440,15 @@ pub fn export_pack(p: &dyn GameProvider, inst: &ServerInstance, install: &Instal
                 let l: Vec<String> = files.iter().map(|(n, _)| n.trim_end_matches(".tmod").to_string()).collect();
                 entries.push(("Mods/enabled.json".into(), serde_json::to_vec_pretty(&l).unwrap_or_default()));
             }
-            names = files.iter().map(|(n, _)| n.clone()).collect();
+            let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
             let (what, steps) = if *enabled_json {
                 ("Terraria con tModLoader", "1. Instala tModLoader (Steam) con la misma versión.\n2. Copia la carpeta «Mods» dentro de la carpeta de mods de tModLoader\n   (Documentos/My Games/Terraria/tModLoader/Mods), reemplazando enabled.json si quieres los mismos mods activos.\n3. Entra al servidor.")
             } else {
                 ("Minecraft Java", "1. Instala el mismo cargador (Fabric, Forge o NeoForge) y la misma versión de Minecraft que indica la versión del servidor.\n2. Copia el contenido de la carpeta «mods» a la carpeta «mods» de tu Minecraft (.minecraft/mods).\n3. Entra al servidor.\nNota: puede incluir mods que solo necesita el servidor; no estorban.")
             };
-            readme = pack_readme(&inst.name, what, &format!("{ver} ({base})"), steps, &names);
+            (pack_readme(&inst.name, what, &format!("{ver} ({base})"), steps, &names), names)
         }
-    }
+    };
     entries.push(("LEEME.txt".into(), readme.into_bytes()));
     let f = fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let mut z = zip::ZipWriter::new(f);
