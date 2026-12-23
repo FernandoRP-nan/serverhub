@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.9.0
+- **Pestaña «Mods»** en cada servidor: ver, añadir, activar/desactivar y quitar mods y plugins sin tocar carpetas.
+  - **Minecraft (Paper y «Java + Bedrock»):** plugins `.jar`; desactivar los renombra a `.jar.disabled`. Geyser y Floodgate se pueden desactivar pero no quitar.
+  - **Terraria con tModLoader:** archivos `.tmod` y su lista de activos (`enabled.json`).
+  - **Project Zomboid:** listas de Mods y de elementos del Workshop, con validación de IDs.
+  - Se añaden arrastrando archivos a la ventana o con una dirección https de descarga. Los cambios solo se permiten con el servidor detenido.
+  - Minecraft Vanilla, Bedrock y Terraria normal explican por qué no admiten mods.
+
 ## 0.8.0
 - **Importar mundos y servidores existentes:** nuevo botón «Importar mundo o servidor». Eliges una carpeta o un `.zip` y ServerHub lo copia a un servidor nuevo sin tocar el original. Funciona con Minecraft: Java (mundo suelto o servidor completo, con plugins y configuración), Minecraft: Bedrock (carpeta, `.zip` o `.mcworld`), Terraria (archivo `.wld` o carpeta/`.zip`) y Project Zomboid (carpeta con «Server» y «Saves»). Si eliges el juego equivocado, te dice qué encontró.
 

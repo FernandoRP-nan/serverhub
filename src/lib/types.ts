@@ -281,3 +281,10 @@ export interface ConfigField {
 }
 export interface ConfigSection { id: string; label: string; icon: string | null; fields: ConfigField[] }
 export interface ConfigDoc { id: string; label: string; fileId: string; sections: ConfigSection[]; error: string | null }
+
+export interface ModItem { key: string; name: string; enabled: boolean; size: number; group: string; locked: boolean }
+export interface ModGroup { id: string; label: string; hint: string; placeholder: string }
+export interface ModsView {
+  kind: "files" | "ids" | "none"; note: string; folder: string | null; ext: string; canToggle: boolean;
+  groups: ModGroup[]; items: ModItem[];
+}

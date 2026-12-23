@@ -894,3 +894,60 @@ mod tests {
         assert_eq!(join_args(&[]), "");
     }
 }
+
+// ---------- mods y plugins ----------
+
+fn mods_ctx(s: &AppState, id: &str) -> Res<(ServerInstance, crate::mods::Layout)> {
+    let (inst, ins) = s.store.read(|c| -> Res<(ServerInstance, Installation)> {
+        let inst = c.instance(id).cloned()?;
+        let ins = c.installation(&inst.installation_id)?.clone();
+        Ok((inst, ins))
+    })?;
+    let lay = crate::mods::layout(&inst, &ins);
+    Ok((inst, lay))
+}
+
+#[tauri::command]
+pub fn list_mods(s: State<'_, AppState>, id: String) -> Res<crate::mods::ModsView> {
+    let (inst, lay) = mods_ctx(&s, &id)?;
+    Ok(crate::mods::view(provider(&s, &inst.provider)?, &inst, &lay))
+}
+
+#[tauri::command]
+pub fn add_mod_files(s: State<'_, AppState>, id: String, paths: Vec<String>) -> Res<usize> {
+    ensure_stopped(&s, &id)?;
+    let (_, lay) = mods_ctx(&s, &id)?;
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    crate::mods::add_files(&lay, &paths)
+}
+
+#[tauri::command]
+pub async fn add_mod_url(s: State<'_, AppState>, id: String, url: String) -> Res<String> {
+    ensure_stopped(&s, &id)?;
+    let (_, lay) = mods_ctx(&s, &id)?;
+    crate::mods::add_from_url(&lay, &url).await
+}
+
+#[tauri::command]
+pub fn add_mod_id(s: State<'_, AppState>, id: String, group: String, value: String) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let (inst, _) = mods_ctx(&s, &id)?;
+    crate::mods::add_id(provider(&s, &inst.provider)?, &inst, &group, &value)
+}
+
+#[tauri::command]
+pub fn set_mod_enabled(s: State<'_, AppState>, id: String, key: String, enabled: bool) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let (_, lay) = mods_ctx(&s, &id)?;
+    crate::mods::set_enabled(&lay, &key, enabled)
+}
+
+#[tauri::command]
+pub fn remove_mod(s: State<'_, AppState>, id: String, key: String, group: String) -> Res<()> {
+    ensure_stopped(&s, &id)?;
+    let (inst, lay) = mods_ctx(&s, &id)?;
+    match lay {
+        crate::mods::Layout::Ids => crate::mods::remove_id(provider(&s, &inst.provider)?, &inst, &group, &key),
+        _ => crate::mods::remove_file(&lay, &key),
+    }
+}
