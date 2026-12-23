@@ -9,6 +9,14 @@
 - **Reinicio automático si el servidor se cae** (activado de fábrica, 3 intentos): espera 15 s, 30 s, 60 s entre intentos y deja terminar la copia de la caída. Solo reinicia servidores que ya estaban en marcha (un fallo al arrancar no se repite) y nunca las paradas pedidas. El contador se reinicia si el servidor aguanta 10 min encendido o lo inicias tú. Se configura y cancela en la pestaña «Copias».
 
 ## 0.15.0
+- **Cuatro juegos nuevos**, con SteamCMD: **Valheim**, **Palworld**, **Satisfactory** y **7 Days to Die**. Se crean desde «Nuevo servidor» como los demás, con editor de ajustes, consola, firewall, UPnP, copias en la Nube y modo amigos.
+  - **Valheim:** nombre, contraseña (mínimo 5 caracteres), mundo, dificultad, lista pública y juego cruzado; listas de administradores, bloqueados y lista blanca. Admite el túnel de playit.gg. Se detiene con Ctrl+C (en Windows, cierre normal).
+  - **Palworld:** editor visual de todas las opciones de `PalWorldSettings.ini` (experiencia, captura, PvP…). ServerHub activa RCON solo para este equipo y lo usa para guardar y cerrar sin perder el mundo, avisar a los jugadores y contarlos (apagado por inactividad). Admite el túnel de playit.gg. Cada servidor tiene su mundo; solo puede haber uno en marcha por instalación.
+  - **Satisfactory:** jugadores máximos y puertos (7777 TCP/UDP y 8888 TCP). El mundo y la configuración se guardan en la carpeta del servidor. La contraseña de administrador y la partida se reclaman desde el «Server Manager» del juego. Además de al detenerlo, el juego guarda solo cada pocos minutos.
+  - **7 Days to Die:** editor visual de `serverconfig.xml` (mapa, dificultad, luna de sangre…). Usa la consola telnet, solo local, para guardar y cerrar, avisar y contar jugadores. Puertos TCP 26900 y UDP 26900-26903.
+- Nuevas piezas comunes: consola remota (RCON y telnet) para juegos que no leen comandos por la consola, y puertos adicionales en el firewall y el router.
+- Nota: estos cuatro juegos se probaron con pruebas automáticas y servidores simulados; los textos de «listo» y los argumentos de arranque siguen la documentación oficial de cada juego.
+
 - **Control desde el celular:** engranaje ⚙ → «Control desde el celular…». ServerHub sirve una página en tu red local; desde el navegador del celular ves tus servidores, cuántos jugadores hay y quién ha entrado en la sesión, y puedes encender, reiniciar y apagar.
   - **Desactivado de fábrica.** Al activarlo se crea un código de acceso aleatorio; sin él la API no responde. «Generar un código nuevo» invalida el anterior al instante.
   - Solo atiende a equipos de redes privadas (Wi‑Fi de casa o VPN como Tailscale), nunca a internet abierto aunque se abra el puerto en el router. Tras 5 códigos erróneos bloquea esa dirección 5 minutos.

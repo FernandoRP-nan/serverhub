@@ -20,6 +20,7 @@ mod netprobe;
 mod orphan;
 mod players;
 mod process;
+mod remote_console;
 mod providers;
 mod safety;
 mod remote;

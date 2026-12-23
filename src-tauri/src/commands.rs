@@ -718,6 +718,7 @@ fn build_plan(app: &AppHandle, s: &AppState, id: &str) -> Res<StartPlan> {
             server_name: inst.server_name.clone(),
             tail_file: p.console_log_path(inst),
             player_parser: p.player_count_parser(),
+            remote: p.remote_console(inst),
         })
     })
 }

@@ -178,7 +178,7 @@
           {:else}
           <li>{info.steamHint}</li>
           <li>Dirección: <b class="mono">{tHost}</b>, puerto <b class="mono">{tPort}</b>{info.serverPasswordRequired ? ", y la contraseña del servidor" : ""}.</li>
-          {#if info.udpPort}<li class="dim">Los jugadores de Bedrock (UDP {info.udpPort}) no pasan por el túnel: necesitan puertos abiertos en el router.</li>{/if}
+          {#if info.udpPort && info.game === "minecraft"}<li class="dim">Los jugadores de Bedrock (UDP {info.udpPort}) no pasan por el túnel: necesitan puertos abiertos en el router.</li>{/if}
           {/if}
         </ol>
       {:else}
@@ -186,7 +186,7 @@
       <ol class="small steps">
         <li>{info.steamHint}</li>
         <li>Dirección: <b class="mono">{ip ?? "la IP del anfitrión"}</b>, puerto <b class="mono">{info.port}</b>{info.serverPasswordRequired ? ", y la contraseña del servidor" : ""}.</li>
-        {#if info.udpPort}<li>Los jugadores de Bedrock usan el puerto UDP <b class="mono">{info.udpPort}</b> con la misma dirección.</li>{/if}
+        {#if info.udpPort && info.game === "minecraft"}<li>Los jugadores de Bedrock usan el puerto UDP <b class="mono">{info.udpPort}</b> con la misma dirección.</li>{/if}
         {#if routerFailed}<li>El anfitrión debe abrir {portText} en su router.</li>{/if}
       </ol>
       {:else}
