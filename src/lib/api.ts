@@ -26,6 +26,7 @@ export const api = {
   readConfigFile: (id: string, fileId: string) => invoke<string>("read_config_file", { id, fileId }),
   writeConfigFile: (id: string, fileId: string, content: string) =>
     invoke<void>("write_config_file", { id, fileId, content }),
+  listGameVersions: (provider: string, branch: string) => invoke<string[]>("list_game_versions", { provider, branch }),
   listMods: (id: string) => invoke<ModsView>("list_mods", { id }),
   addModFiles: (id: string, paths: string[]) => invoke<number>("add_mod_files", { id, paths }),
   addModUrl: (id: string, url: string) => invoke<string>("add_mod_url", { id, url }),

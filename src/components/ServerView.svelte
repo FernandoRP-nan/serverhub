@@ -33,7 +33,7 @@
 
   const canStop = $derived(["starting", "running", "updating"].includes(inst.status));
   const branchLabel = $derived(
-    providerOf(inst)?.branches.find((b) => b.key === inst.branch)?.label ?? inst.branch);
+    providerOf(inst)?.branches.find((b) => b.key === inst.branch.split(":")[0])?.label ?? inst.branch);
 
   const toggle = () => (canStop ? run(() => api.stop(inst.id)) : startServer(inst.id));
   const kill = () => {

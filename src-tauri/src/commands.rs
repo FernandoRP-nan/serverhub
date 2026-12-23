@@ -952,3 +952,9 @@ pub fn remove_mod(s: State<'_, AppState>, id: String, key: String, group: String
         _ => crate::mods::remove_file(&lay, &key),
     }
 }
+
+/// Versiones de Minecraft que se pueden elegir para una rama (vacío = solo la última).
+#[tauri::command]
+pub async fn list_game_versions(provider: String, branch: String) -> Res<Vec<String>> {
+    crate::installer::list_versions(&provider, &branch).await
+}
