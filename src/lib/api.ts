@@ -4,7 +4,7 @@ import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
-  ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
+  MetricsView, ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
 
 export const api = {
@@ -62,6 +62,7 @@ export const api = {
   remoteShutdownState: (id: string) => invoke<RemoteShutdownView | null>("remote_shutdown_state", { id }),
   remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
   wakePc: (mac: string) => invoke<void>("wake_pc", { mac }),
+  getMetrics: (id: string) => invoke<MetricsView>("get_metrics", { id }),
   getHistory: (id: string) => invoke<HistoryView>("get_history", { id }),
   readSessionLog: (id: string, session: string) => invoke<string[]>("read_session_log", { id, session }),
   deleteSessionLog: (id: string, session: string) => invoke<void>("delete_session_log", { id, session }),
@@ -115,6 +116,8 @@ export const events = {
     listen<ServerLogEvent>("server-log", (e) => cb(e.payload)),
   onLogClear: (cb: (e: ServerLogClearEvent) => void): Promise<UnlistenFn> =>
     listen<ServerLogClearEvent>("server-log-clear", (e) => cb(e.payload)),
+  onMetricsAlert: (cb: (id: string) => void): Promise<UnlistenFn> =>
+    listen<string>("metrics-alert", (e) => cb(e.payload)),
   onHistory: (cb: (id: string) => void): Promise<UnlistenFn> =>
     listen<string>("history-update", (e) => cb(e.payload)),
   onStatus: (cb: (e: ServerStatusEvent) => void): Promise<UnlistenFn> =>

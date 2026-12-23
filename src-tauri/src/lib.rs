@@ -9,6 +9,7 @@ mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
+mod metrics;
 mod mods;
 mod models;
 mod netdiag;
@@ -76,6 +77,7 @@ pub fn run() {
             app.state::<AppState>().cloud.spawn_auto_pull_loop();
             app.state::<AppState>().shutdown.spawn_loops();
             history::spawn_loop(app.handle().clone());
+            metrics::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -238,6 +240,7 @@ pub fn run() {
             history::delete_all_session_logs,
             history::get_log_limit,
             history::set_log_limit,
+            metrics::get_metrics,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

@@ -288,3 +288,7 @@ export interface ModsView {
   kind: "files" | "ids" | "none"; note: string; folder: string | null; ext: string; canToggle: boolean;
   groups: ModGroup[]; items: ModItem[];
 }
+
+export interface MetricSample { t: number; cpu: number; ramMb: number; players: number | null }
+export interface MetricsAlert { kind: "cpu" | "ram"; message: string }
+export interface MetricsView { samples: MetricSample[]; alert: MetricsAlert | null; totalRamMb: number; cpuThreads: number; intervalSecs: number }
