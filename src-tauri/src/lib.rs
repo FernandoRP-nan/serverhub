@@ -9,6 +9,7 @@ mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
+mod modrinth;
 mod mods;
 mod models;
 mod netdiag;
@@ -162,6 +163,9 @@ pub fn run() {
             commands::list_config_files,
             commands::list_game_versions,
             commands::list_mods,
+            commands::search_mods,
+            commands::install_mod_project,
+            commands::export_mod_pack,
             commands::add_mod_files,
             commands::add_mod_url,
             commands::add_mod_id,

@@ -910,7 +910,10 @@ fn mods_ctx(s: &AppState, id: &str) -> Res<(ServerInstance, crate::mods::Layout)
 #[tauri::command]
 pub fn list_mods(s: State<'_, AppState>, id: String) -> Res<crate::mods::ModsView> {
     let (inst, lay) = mods_ctx(&s, &id)?;
-    Ok(crate::mods::view(provider(&s, &inst.provider)?, &inst, &lay))
+    let ins = s.store.read(|c| c.installation(&inst.installation_id).cloned())?;
+    let mut v = crate::mods::view(provider(&s, &inst.provider)?, &inst, &lay);
+    crate::mods::decorate(&mut v, &ins);
+    Ok(v)
 }
 
 #[tauri::command]
@@ -956,4 +959,36 @@ pub fn remove_mod(s: State<'_, AppState>, id: String, key: String, group: String
 #[tauri::command]
 pub async fn list_game_versions(provider: String, branch: String) -> Res<Vec<String>> {
     crate::installer::list_versions(&provider, &branch).await
+}
+
+fn modrinth_target(s: &AppState, id: &str) -> Res<crate::modrinth::Target> {
+    let (inst, ins) = s.store.read(|c| -> Res<(ServerInstance, Installation)> {
+        let inst = c.instance(id).cloned()?;
+        let ins = c.installation(&inst.installation_id)?.clone();
+        Ok((inst, ins))
+    })?;
+    let _ = inst;
+    crate::modrinth::target_for(&ins.branch, crate::installer::installed_version(&ins.path).as_deref())
+        .ok_or_else(|| "Instala el servidor (pulsa «Iniciar» una vez) para saber qué versión de Minecraft usa".to_string())
+}
+
+#[tauri::command]
+pub async fn search_mods(s: State<'_, AppState>, id: String, query: String) -> Res<Vec<crate::modrinth::Hit>> {
+    let t = modrinth_target(&s, &id)?;
+    crate::modrinth::search(&t, &query).await
+}
+
+#[tauri::command]
+pub async fn install_mod_project(s: State<'_, AppState>, id: String, project_id: String) -> Res<Vec<String>> {
+    ensure_stopped(&s, &id)?;
+    let t = modrinth_target(&s, &id)?;
+    let (_, lay) = mods_ctx(&s, &id)?;
+    crate::modrinth::install(&lay, &t, &project_id).await
+}
+
+#[tauri::command]
+pub fn export_mod_pack(s: State<'_, AppState>, id: String, dest: String) -> Res<usize> {
+    let (inst, lay) = mods_ctx(&s, &id)?;
+    let ins = s.store.read(|c| c.installation(&inst.installation_id).cloned())?;
+    crate::mods::export_pack(provider(&s, &inst.provider)?, &inst, &ins, &lay, Path::new(&dest))
 }

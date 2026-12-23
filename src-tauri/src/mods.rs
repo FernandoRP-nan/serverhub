@@ -56,6 +56,11 @@ pub struct ModsView {
     pub folder: Option<String>,
     pub ext: String,
     pub can_toggle: bool,
+    /// Se puede buscar en Modrinth (cargador y versión de Minecraft conocidos).
+    pub can_search: bool,
+    /// Se puede exportar un paquete para los jugadores.
+    pub can_export: bool,
+    pub mc_version: Option<String>,
     pub groups: Vec<ModGroup>,
     pub items: Vec<ModItem>,
 }
@@ -96,6 +101,19 @@ fn group_key(group: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Completa lo que depende de la instalación: búsqueda en Modrinth y exportación del paquete.
+pub fn decorate(v: &mut ModsView, install: &Installation) {
+    let base = crate::installer::split_branch(&install.branch).0;
+    let ver = crate::installer::installed_version(&install.path);
+    if let Some(t) = crate::modrinth::target_for(&install.branch, ver.as_deref()) {
+        v.can_search = true;
+        v.mc_version = Some(t.mc);
+    }
+    if matches!(base, "fabric" | "forge" | "neoforge") {
+        v.can_export = true;
+    }
+}
+
 /// Solo un nombre de fichero simple: nunca rutas.
 pub fn safe_name(name: &str) -> Result<&str, String> {
     let ok = !name.is_empty()
@@ -125,7 +143,7 @@ fn write_enabled(dir: &Path, list: &[String]) -> Result<(), String> {
 
 pub fn view(p: &dyn GameProvider, inst: &ServerInstance, lay: &Layout) -> ModsView {
     match lay {
-        Layout::None(note) => ModsView { kind: "none".into(), note: note.to_string(), folder: None, ext: String::new(), can_toggle: false, groups: vec![], items: vec![] },
+        Layout::None(note) => ModsView { kind: "none".into(), note: note.to_string(), folder: None, ext: String::new(), can_toggle: false, can_search: false, can_export: false, mc_version: None, groups: vec![], items: vec![] },
         Layout::Ids => {
             let vals = providers::read_settings(p, inst);
             let mut items = Vec::new();
@@ -138,7 +156,7 @@ pub fn view(p: &dyn GameProvider, inst: &ServerInstance, lay: &Layout) -> ModsVi
             ModsView {
                 kind: "ids".into(),
                 note: "Los mods se descargan del Workshop al iniciar el servidor. Los jugadores necesitan suscribirse a los mismos mods; el orden de la lista es el orden de carga.".into(),
-                folder: None, ext: String::new(), can_toggle: false, groups: zomboid_groups(), items,
+                folder: None, ext: String::new(), can_toggle: false, can_search: false, can_export: true, mc_version: None, groups: zomboid_groups(), items,
             }
         }
         Layout::Files { dir, ext, enabled_json, managed_from } => {
@@ -173,7 +191,7 @@ pub fn view(p: &dyn GameProvider, inst: &ServerInstance, lay: &Layout) -> ModsVi
             };
             ModsView {
                 kind: "files".into(), note: note.into(), folder: Some(dir.display().to_string()), ext: ext.to_string(),
-                can_toggle: true, groups: vec![], items,
+                can_toggle: true, can_search: false, can_export: *enabled_json, mc_version: None, groups: vec![], items,
             }
         }
     }
@@ -187,7 +205,7 @@ fn files_parts(lay: &Layout) -> Result<(&Path, &'static str, bool, &Option<PathB
 }
 
 /// Instala un fichero ya en disco (`name` = nombre final). Con tModLoader lo deja activado.
-fn install_file(lay: &Layout, src: &Path, name: &str) -> Result<(), String> {
+pub fn install_file(lay: &Layout, src: &Path, name: &str) -> Result<(), String> {
     let (dir, ext, enabled_json, _) = files_parts(lay)?;
     let name = safe_name(name)?;
     let Some(base) = name.strip_suffix(&format!(".{ext}")) else {
@@ -350,6 +368,7 @@ pub fn remove_file(lay: &Layout, key: &str) -> Result<(), String> {
             Err(e) => return Err(format!("No se pudo borrar {n}: {e}")),
         }
     }
+    crate::modrinth::forget_file(dir, &on_name);
     if enabled_json {
         let mut l = read_enabled(dir);
         let before = l.len();
@@ -359,6 +378,87 @@ pub fn remove_file(lay: &Layout, key: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Texto «LEEME» del paquete para los jugadores.
+pub fn pack_readme(server: &str, what: &str, installed: &str, steps: &str, files: &[String]) -> String {
+    let mut t = format!("Paquete de mods de «{server}»\n{what}\nVersión del servidor: {installed}\n\nCómo instalarlo\n{steps}\n\nContenido ({})\n", files.len());
+    for f in files {
+        t.push_str(&format!("  - {f}\n"));
+    }
+    t
+}
+
+/// Crea un .zip con lo que cada jugador debe instalar. Devuelve cuántos mods incluye.
+pub fn export_pack(p: &dyn GameProvider, inst: &ServerInstance, install: &Installation, lay: &Layout, dest: &Path) -> Result<usize, String> {
+    use std::io::Write;
+    let ver = crate::installer::installed_version(&install.path).unwrap_or_else(|| "(sin instalar)".into());
+    let base = crate::installer::split_branch(&install.branch).0.to_string();
+    let opts = zip::write::SimpleFileOptions::default();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let readme;
+    let names: Vec<String>;
+    match lay {
+        Layout::None(m) => return Err(m.to_string()),
+        Layout::Ids => {
+            let vals = providers::read_settings(p, inst);
+            let mods = split_ids(vals.get("Mods").map(|s| s.as_str()).unwrap_or(""));
+            let ws = split_ids(vals.get("WorkshopItems").map(|s| s.as_str()).unwrap_or(""));
+            if mods.is_empty() && ws.is_empty() {
+                return Err("El servidor no tiene mods".into());
+            }
+            let mut lines = vec!["Mods del Workshop (suscríbete a cada uno):".to_string()];
+            lines.extend(ws.iter().map(|i| format!("  https://steamcommunity.com/sharedfiles/filedetails/?id={i}")));
+            lines.push(String::new());
+            lines.push("IDs de mod (el servidor los activa solos; en el juego se activan en «Mods»):".into());
+            lines.extend(mods.iter().map(|i| format!("  {i}")));
+            names = ws.iter().chain(mods.iter()).cloned().collect();
+            readme = pack_readme(&inst.name, "Project Zomboid", &ver, "Suscríbete en Steam a los elementos del Workshop indicados y activa los mismos mods al crear tu partida.", &names) + "\n" + &lines.join("\n") + "\n";
+        }
+        Layout::Files { dir, ext, enabled_json, .. } => {
+            if !matches!(base.as_str(), "fabric" | "forge" | "neoforge") && !*enabled_json {
+                return Err("Los plugins solo se instalan en el servidor: los jugadores no necesitan nada.".into());
+            }
+            let enabled = if *enabled_json { read_enabled(dir) } else { vec![] };
+            let mut files = Vec::new();
+            for e in fs::read_dir(dir).map_err(|e| format!("No hay carpeta de mods: {e}"))?.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                let Some(b) = n.strip_suffix(&format!(".{ext}")) else { continue };
+                if *enabled_json && !enabled.iter().any(|x| x == b) {
+                    continue;
+                }
+                files.push((n.clone(), e.path()));
+            }
+            files.sort();
+            if files.is_empty() {
+                return Err("No hay mods activos que exportar".into());
+            }
+            let folder = if *enabled_json { "Mods" } else { "mods" };
+            for (n, path) in &files {
+                entries.push((format!("{folder}/{n}"), fs::read(path).map_err(|e| format!("{n}: {e}"))?));
+            }
+            if *enabled_json {
+                let l: Vec<String> = files.iter().map(|(n, _)| n.trim_end_matches(".tmod").to_string()).collect();
+                entries.push(("Mods/enabled.json".into(), serde_json::to_vec_pretty(&l).unwrap_or_default()));
+            }
+            names = files.iter().map(|(n, _)| n.clone()).collect();
+            let (what, steps) = if *enabled_json {
+                ("Terraria con tModLoader", "1. Instala tModLoader (Steam) con la misma versión.\n2. Copia la carpeta «Mods» dentro de la carpeta de mods de tModLoader\n   (Documentos/My Games/Terraria/tModLoader/Mods), reemplazando enabled.json si quieres los mismos mods activos.\n3. Entra al servidor.")
+            } else {
+                ("Minecraft Java", "1. Instala el mismo cargador (Fabric, Forge o NeoForge) y la misma versión de Minecraft que indica la versión del servidor.\n2. Copia el contenido de la carpeta «mods» a la carpeta «mods» de tu Minecraft (.minecraft/mods).\n3. Entra al servidor.\nNota: puede incluir mods que solo necesita el servidor; no estorban.")
+            };
+            readme = pack_readme(&inst.name, what, &format!("{ver} ({base})"), steps, &names);
+        }
+    }
+    entries.push(("LEEME.txt".into(), readme.into_bytes()));
+    let f = fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut z = zip::ZipWriter::new(f);
+    for (n, data) in &entries {
+        z.start_file(n.as_str(), opts).map_err(|e| e.to_string())?;
+        z.write_all(data).map_err(|e| e.to_string())?;
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    Ok(names.len())
 }
 
 fn valid_id(group: &str, v: &str) -> Result<(), String> {
@@ -498,6 +598,41 @@ mod tests {
         let l = Layout::Files { dir, ext: "jar", enabled_json: false, managed_from: Some(m) };
         assert!(remove_file(&l, "Geyser-Spigot.jar").is_err());
         assert!(set_enabled(&l, "Geyser-Spigot.jar", false).is_ok());
+    }
+
+    #[test]
+    fn export_pack_zips_enabled_mods_with_readme() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("mods");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.jar"), b"A").unwrap();
+        fs::write(dir.join("b.jar.disabled"), b"B").unwrap();
+        fs::write(dir.join(".serverhub-mods.json"), b"{}").unwrap();
+        let ins_dir = t.path().join("ins");
+        fs::create_dir_all(&ins_dir).unwrap();
+        fs::write(ins_dir.join(crate::installer::MARKER), br#"{"version":"1.21.1-fabric0.16.9","javaMajor":21}"#).unwrap();
+        let ins = Installation { id: "i".into(), provider: "minecraft".into(), app_id: 0, branch: "fabric:1.21.1".into(), path: ins_dir, buildid: None, managed: true };
+        let inst = ServerInstance {
+            id: "s".into(), name: "Mi servidor".into(), provider: "minecraft".into(), installation_id: "i".into(), server_name: "mi".into(),
+            data_dir: t.path().to_path_buf(), admin_password: String::new(), auto_update_on_start: true, extra_args: vec![], memory_gb: None,
+            upnp_off: false, created_at: chrono::Utc::now(), shared: None,
+        };
+        let lay = lay(&dir, "jar", false);
+        let dest = t.path().join("pack.zip");
+        assert_eq!(export_pack(&crate::providers::minecraft::Minecraft, &inst, &ins, &lay, &dest).unwrap(), 1);
+        let mut z = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["LEEME.txt", "mods/a.jar"]);
+        // Paper no tiene paquete para jugadores.
+        let paper = Installation { branch: "paper".into(), ..ins.clone() };
+        assert!(export_pack(&crate::providers::minecraft::Minecraft, &inst, &paper, &lay, &t.path().join("x.zip")).is_err());
+    }
+
+    #[test]
+    fn readme_lists_files() {
+        let t = pack_readme("Mi servidor", "Minecraft Java", "1.21.1-fabric0.16.9", "1. Haz algo", &["a.jar".into(), "b.jar".into()]);
+        assert!(t.contains("«Mi servidor»") && t.contains("1.21.1-fabric0.16.9") && t.contains("(2)") && t.contains("  - b.jar"));
     }
 
     #[test]

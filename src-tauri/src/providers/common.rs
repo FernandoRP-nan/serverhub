@@ -37,32 +37,58 @@ pub fn is_synced_rel(rel: &[&str]) -> bool {
             || first.ends_with(".wld.bak")
             || first.ends_with(".twld");
     }
-    let dir_ok = first.starts_with("world") || matches!(*first, "plugins" | "config" | "tml");
+    let dir_ok = first.starts_with("world") || matches!(*first, "plugins" | "config" | "defaultconfigs" | "tml" | "mods");
     if !dir_ok {
         return false;
     }
     let last = rest.last().copied().unwrap_or("");
-    // Los programas se descargan en cada PC; los registros no interesan.
-    !(last.ends_with(".jar") || rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports")))
+    if rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports")) {
+        return false;
+    }
+    if last.ends_with(".jar") || last.ends_with(".jar.disabled") {
+        // Los programas se descargan en cada PC, pero los plugins y mods que el usuario añadió viajan con el grupo
+        // (solo los que están directamente en plugins/ o mods/, y no los que instala ServerHub).
+        return matches!(*first, "plugins" | "mods") && rest.len() == 1 && !is_managed_jar(last);
+    }
+    true
+}
+
+/// Plugins que ServerHub copia desde la instalación en cada inicio (Geyser y Floodgate): no se sincronizan.
+pub const MANAGED_JARS: &[&str] = &["Geyser-Spigot.jar", "floodgate-spigot.jar"];
+
+pub fn is_managed_jar(file: &str) -> bool {
+    let f = file.strip_suffix(".disabled").unwrap_or(file);
+    MANAGED_JARS.contains(&f)
 }
 
 /// Líneas de `.stignore` (Syncthing) equivalentes a `is_synced_rel` para el servidor `n`.
 pub fn stignore_lines(n: &str) -> Vec<String> {
     let w = format!("/Worlds/{n}");
-    let mut v: Vec<String> = vec![
+    // El primer patrón que coincide gana: primero los plugins de ServerHub (fuera), luego los plugins y mods del
+    // usuario (dentro) y por último el resto de programas (fuera).
+    let mut v: Vec<String> = Vec::new();
+    for j in MANAGED_JARS {
+        v.push(format!("{w}/plugins/{j}"));
+        v.push(format!("{w}/plugins/{j}.disabled"));
+    }
+    for d in ["plugins", "mods"] {
+        v.push(format!("!{w}/{d}/*.jar"));
+        v.push(format!("!{w}/{d}/*.jar.disabled"));
+    }
+    v.extend([
         format!("{w}/**/*.jar"),
         format!("{w}/**/logs"),
         format!("{w}/**/Logs"),
         format!("{w}/**/cache"),
         format!("{w}/**/crash-reports"),
-    ];
+    ]);
     for f in SYNC_FILES {
         v.push(format!("!{w}/{f}"));
     }
     for g in ["*.wld", "*.wld.bak", "*.twld"] {
         v.push(format!("!{w}/{g}"));
     }
-    for d in ["world*", "plugins", "config", "tml"] {
+    for d in ["world*", "plugins", "config", "defaultconfigs", "tml", "mods"] {
         v.push(format!("!{w}/{d}"));
     }
     v
@@ -171,6 +197,13 @@ mod tests {
         assert!(is_synced_rel(&["mundo.wld"]));
         assert!(is_synced_rel(&["tml", "Mods", "enabled.json"]));
         assert!(!is_synced_rel(&["plugins", "Geyser-Spigot.jar"]));
+        assert!(!is_synced_rel(&["plugins", "floodgate-spigot.jar.disabled"]));
+        assert!(is_synced_rel(&["plugins", "Essentials.jar"]));
+        assert!(is_synced_rel(&["plugins", "Essentials.jar.disabled"]));
+        assert!(is_synced_rel(&["mods", "fabric-api.jar"]));
+        assert!(is_synced_rel(&["config", "sodium-options.json"]));
+        assert!(!is_synced_rel(&["mods", "sub", "x.jar"]));
+        assert!(!is_synced_rel(&["world", "datapacks", "x.jar"]));
         assert!(!is_synced_rel(&["logs", "latest.log"]));
         assert!(!is_synced_rel(&["libraries", "x", "y.jar"]));
         assert!(!is_synced_rel(&["bedrock_server"]));
