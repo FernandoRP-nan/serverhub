@@ -4,7 +4,7 @@ import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
-  ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
+  DiscordView, MetricsView, ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
 
 export const api = {
@@ -26,6 +26,7 @@ export const api = {
   readConfigFile: (id: string, fileId: string) => invoke<string>("read_config_file", { id, fileId }),
   writeConfigFile: (id: string, fileId: string, content: string) =>
     invoke<void>("write_config_file", { id, fileId, content }),
+  listGameVersions: (provider: string, branch: string) => invoke<string[]>("list_game_versions", { provider, branch }),
   listMods: (id: string) => invoke<ModsView>("list_mods", { id }),
   addModFiles: (id: string, paths: string[]) => invoke<number>("add_mod_files", { id, paths }),
   addModUrl: (id: string, url: string) => invoke<string>("add_mod_url", { id, url }),
@@ -54,6 +55,10 @@ export const api = {
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   // apagado
+  getDiscord: (id: string) => invoke<DiscordView>("get_discord", { id }),
+  setDiscord: (id: string, webhook: string | null, onOpen: boolean, onClose: boolean, onCrash: boolean) =>
+    invoke<DiscordView>("set_discord", { id, webhook, onOpen, onClose, onCrash }),
+  testDiscord: (id: string, webhook: string | null) => invoke<void>("test_discord", { id, webhook }),
   getShutdown: (id: string) => invoke<ShutdownView>("get_shutdown", { id }),
   setShutdownPolicy: (id: string, policy: ShutdownPolicy) => invoke<void>("set_shutdown_policy", { id, policy }),
   shutdownNow: (id: string, action: ShutdownAction) => invoke<void>("shutdown_now", { id, action }),
@@ -61,6 +66,7 @@ export const api = {
   remoteShutdownState: (id: string) => invoke<RemoteShutdownView | null>("remote_shutdown_state", { id }),
   remoteShutdownRequest: (id: string, action: ShutdownAction) => invoke<void>("remote_shutdown_request", { id, action }),
   wakePc: (mac: string) => invoke<void>("wake_pc", { mac }),
+  getMetrics: (id: string) => invoke<MetricsView>("get_metrics", { id }),
   getHistory: (id: string) => invoke<HistoryView>("get_history", { id }),
   readSessionLog: (id: string, session: string) => invoke<string[]>("read_session_log", { id, session }),
   deleteSessionLog: (id: string, session: string) => invoke<void>("delete_session_log", { id, session }),
@@ -114,6 +120,8 @@ export const events = {
     listen<ServerLogEvent>("server-log", (e) => cb(e.payload)),
   onLogClear: (cb: (e: ServerLogClearEvent) => void): Promise<UnlistenFn> =>
     listen<ServerLogClearEvent>("server-log-clear", (e) => cb(e.payload)),
+  onMetricsAlert: (cb: (id: string) => void): Promise<UnlistenFn> =>
+    listen<string>("metrics-alert", (e) => cb(e.payload)),
   onHistory: (cb: (id: string) => void): Promise<UnlistenFn> =>
     listen<string>("history-update", (e) => cb(e.payload)),
   onStatus: (cb: (e: ServerStatusEvent) => void): Promise<UnlistenFn> =>

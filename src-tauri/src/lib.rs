@@ -3,6 +3,7 @@ mod autoshutdown;
 mod backup;
 mod cloud;
 mod config;
+mod discord;
 mod commands;
 mod history;
 mod installer;
@@ -11,14 +12,18 @@ mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
+mod metrics;
 mod mods;
 mod models;
 mod netdiag;
 mod netprobe;
 mod orphan;
+mod players;
 mod process;
 mod providers;
 mod safety;
+mod remote;
+mod scheduled;
 mod sharing;
 mod steam;
 mod world_import;
@@ -81,6 +86,10 @@ pub fn run() {
             history::spawn_loop(app.handle().clone());
             backup::spawn_loop(app.handle().clone());
             autorestart::spawn_loop(app.handle().clone());
+            app.manage(remote::RemoteManager::new(app.handle().clone()));
+            app.state::<remote::RemoteManager>().spawn_start(app.handle());
+            metrics::spawn_loop(app.handle().clone());
+            scheduled::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -165,6 +174,7 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::list_config_files,
+            commands::list_game_versions,
             commands::list_mods,
             commands::add_mod_files,
             commands::add_mod_url,
@@ -250,6 +260,21 @@ pub fn run() {
             autorestart::get_restart,
             autorestart::set_restart_policy,
             autorestart::cancel_restart,
+            remote::remote_get,
+            remote::remote_set,
+            remote::remote_regenerate,
+            discord::get_discord,
+            discord::set_discord,
+            discord::test_discord,
+            metrics::get_metrics,
+            players::get_players,
+            players::refresh_players,
+            players::player_action,
+            scheduled::get_schedule,
+            scheduled::set_schedule,
+            scheduled::run_quick,
+            scheduled::send_announcement,
+            scheduled::run_task_now,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

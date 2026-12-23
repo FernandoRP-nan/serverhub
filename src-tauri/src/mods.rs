@@ -61,14 +61,18 @@ pub struct ModsView {
 }
 
 pub fn layout(inst: &ServerInstance, install: &Installation) -> Layout {
-    match (inst.provider.as_str(), install.branch.as_str()) {
+    let base = crate::installer::split_branch(&install.branch).0;
+    match (inst.provider.as_str(), base) {
+        ("minecraft", "fabric") | ("minecraft", "forge") | ("minecraft", "neoforge") => {
+            Layout::Files { dir: world_dir(inst).join("mods"), ext: "jar", enabled_json: false, managed_from: None }
+        }
         ("minecraft", "paper") | ("minecraft", "mixed") => Layout::Files {
             dir: world_dir(inst).join("plugins"),
             ext: "jar",
             enabled_json: false,
             managed_from: Some(install.path.join("plugins")),
         },
-        ("minecraft", _) => Layout::None("Minecraft Vanilla no admite plugins ni mods. Para usar plugins, crea el servidor con «Paper (plugins)» o «Java + Bedrock»."),
+        ("minecraft", _) => Layout::None("Minecraft Vanilla no admite plugins ni mods. Para usar plugins o mods, crea el servidor con «Paper (plugins)», «Java + Bedrock», «Fabric», «Forge» o «NeoForge»."),
         ("terraria", "tmodloader") => Layout::Files { dir: world_dir(inst).join("tml").join("Mods"), ext: "tmod", enabled_json: true, managed_from: None },
         ("terraria", _) => Layout::None("Terraria normal no admite mods. Para usarlos, cambia a «tModLoader (con mods)» en la pestaña Versión."),
         ("zomboid", _) => Layout::Ids,

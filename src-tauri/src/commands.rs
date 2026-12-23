@@ -427,6 +427,7 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
         let inst = cfg.instance(&id)?.clone();
         let root = serverhub_root();
         cfg.instances.retain(|i| i.id != id);
+        cfg.discord.remove(&id);
         if delete_files {
             // Solo se borran datos creados por ServerHub; nunca ~/Zomboid ni instalaciones externas.
             let inst_root = root.join("instances").join(&inst.id);
@@ -966,4 +967,10 @@ pub async fn remove_mod(app: AppHandle, s: State<'_, AppState>, id: String, key:
         crate::mods::Layout::Ids => crate::mods::remove_id(provider(&s, &inst.provider)?, &inst, &group, &key),
         _ => crate::mods::remove_file(&lay, &key),
     }
+}
+
+/// Versiones de Minecraft que se pueden elegir para una rama (vacío = solo la última).
+#[tauri::command]
+pub async fn list_game_versions(provider: String, branch: String) -> Res<Vec<String>> {
+    crate::installer::list_versions(&provider, &branch).await
 }

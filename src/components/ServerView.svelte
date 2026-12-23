@@ -9,14 +9,18 @@
   import FriendsTab from "./FriendsTab.svelte";
   import JoinCard from "./JoinCard.svelte";
   import ShutdownTab from "./ShutdownTab.svelte";
+  import DiscordTab from "./DiscordTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
+  import MetricsTab from "./MetricsTab.svelte";
   import ModsTab from "./ModsTab.svelte";
   import BackupsTab from "./BackupsTab.svelte";
+  import PlayersTab from "./PlayersTab.svelte";
+  import ScheduleTab from "./ScheduleTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "backups";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "metrics" | "players" | "schedule" | "discord" | "backups";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["backups", "Copias"], ["shutdown", "Apagado"], ["history", "Historial"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["players", "Jugadores"], ["schedule", "Programado"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["backups", "Copias"], ["shutdown", "Apagado"], ["metrics", "Rendimiento"], ["discord", "Discord"], ["history", "Historial"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -33,7 +37,7 @@
 
   const canStop = $derived(["starting", "running", "updating"].includes(inst.status));
   const branchLabel = $derived(
-    providerOf(inst)?.branches.find((b) => b.key === inst.branch)?.label ?? inst.branch);
+    providerOf(inst)?.branches.find((b) => b.key === inst.branch.split(":")[0])?.label ?? inst.branch);
 
   const toggle = () => (canStop ? run(() => api.stop(inst.id)) : startServer(inst.id));
   const kill = () => {
@@ -171,9 +175,13 @@
       {:else if tab === "world"}<ConfigEditor {inst} docId="world" />
       {:else if tab === "friends"}<FriendsTab {inst} />
       {:else if tab === "shutdown"}<ShutdownTab {inst} />
+      {:else if tab === "discord"}<DiscordTab {inst} />
       {:else if tab === "history"}<HistoryTab {inst} />
+      {:else if tab === "metrics"}<MetricsTab {inst} />
       {:else if tab === "mods"}<ModsTab {inst} />
       {:else if tab === "backups"}<BackupsTab {inst} />
+      {:else if tab === "players"}<PlayersTab {inst} />
+      {:else if tab === "schedule"}<ScheduleTab {inst} />
       {:else}<VersionTab {inst} />{/if}
     {/key}
   </div>
