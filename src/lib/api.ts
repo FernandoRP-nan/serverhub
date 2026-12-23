@@ -13,6 +13,8 @@ export const api = {
   getInstance: (id: string) => invoke<InstanceInfo>("get_instance", { id }),
   createInstance: (provider: string, name: string, branch: string, copyFrom?: string) =>
     invoke<InstanceInfo>("create_instance", { provider, name, branch, copyFrom: copyFrom ?? null }),
+  importInstance: (provider: string, name: string, branch: string, source: string) =>
+    invoke<{ instance: InstanceInfo; notes: string[] }>("import_instance", { provider, name, branch, source }),
   cloneInstance: (id: string, newName: string) => invoke<InstanceInfo>("clone_instance", { id, newName }),
   renameInstance: (id: string, name: string) => invoke<void>("rename_instance", { id, name }),
   deleteInstance: (id: string, deleteFiles: boolean) => invoke<void>("delete_instance", { id, deleteFiles }),

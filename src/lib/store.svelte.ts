@@ -9,6 +9,7 @@ export type Dialog =
   | { kind: "share"; id: string }
   | { kind: "convert"; id: string }
   | { kind: "join" }
+  | { kind: "import" }
   | { kind: "firewall"; id: string };
 
 export interface Toast { id: number; text: string; level: "error" | "ok" }
