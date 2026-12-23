@@ -1,8 +1,13 @@
 pub mod bedrock;
 pub mod common;
 pub mod ini;
+pub mod kv;
 pub mod minecraft;
+pub mod palworld;
+pub mod satisfactory;
+pub mod sevendays;
 pub mod terraria;
+pub mod valheim;
 pub mod zomboid;
 
 use crate::models::{Installation, ServerInstance};
@@ -192,6 +197,14 @@ pub trait GameProvider: Send + Sync {
     fn connection_info(&self, _inst: &ServerInstance) -> Option<ConnectionInfo> {
         None
     }
+    /// Consola remota (RCON, telnet o señal) para los juegos que no leen comandos por stdin.
+    fn remote_console(&self, _inst: &ServerInstance) -> Option<crate::remote_console::Remote> {
+        None
+    }
+    /// Puertos de red además de `port`/`udp_port` de `connection_info` (para firewall y router).
+    fn extra_ports(&self, _inst: &ServerInstance) -> Vec<(u16, Protocol)> {
+        Vec::new()
+    }
     /// Comando de consola que lista a los jugadores conectados (para el apagado por inactividad).
     fn player_count_command(&self) -> Option<&'static str> {
         None
@@ -238,6 +251,10 @@ impl Registry {
                 Box::new(minecraft::Minecraft),
                 Box::new(bedrock::Bedrock),
                 Box::new(terraria::Terraria),
+                Box::new(valheim::Valheim),
+                Box::new(palworld::Palworld),
+                Box::new(satisfactory::Satisfactory),
+                Box::new(sevendays::SevenDays),
             ],
         }
     }

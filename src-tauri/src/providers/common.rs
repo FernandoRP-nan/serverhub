@@ -25,6 +25,13 @@ pub const SYNC_FILES: &[&str] = &[
     "bukkit.yml",
     "spigot.yml",
     "commands.yml",
+    "serverconfig.xml",
+    "serverhub.ini",
+    "PalWorldSettings.ini",
+    "adminlist.txt",
+    "bannedlist.txt",
+    "permittedlist.txt",
+    "server-admin.xml",
 ];
 
 /// ¿Esta ruta (relativa a la carpeta del servidor) forma parte de lo que se sincroniza?
@@ -43,7 +50,7 @@ pub fn is_synced_rel(rel: &[&str]) -> bool {
     }
     let last = rest.last().copied().unwrap_or("");
     // Los programas se descargan en cada PC; los registros no interesan.
-    !(last.ends_with(".jar") || rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports")))
+    !(last.ends_with(".jar") || rest.iter().any(|s| matches!(*s, "logs" | "Logs" | "cache" | "crash-reports" | "Crashes")))
 }
 
 /// Líneas de `.stignore` (Syncthing) equivalentes a `is_synced_rel` para el servidor `n`.
@@ -55,6 +62,7 @@ pub fn stignore_lines(n: &str) -> Vec<String> {
         format!("{w}/**/Logs"),
         format!("{w}/**/cache"),
         format!("{w}/**/crash-reports"),
+        format!("{w}/**/Crashes"),
     ];
     for f in SYNC_FILES {
         v.push(format!("!{w}/{f}"));
