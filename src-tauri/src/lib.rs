@@ -1,4 +1,6 @@
+mod autorestart;
 mod autoshutdown;
+mod backup;
 mod cloud;
 mod config;
 mod commands;
@@ -16,6 +18,7 @@ mod netprobe;
 mod orphan;
 mod process;
 mod providers;
+mod safety;
 mod sharing;
 mod steam;
 mod world_import;
@@ -76,6 +79,8 @@ pub fn run() {
             app.state::<AppState>().cloud.spawn_auto_pull_loop();
             app.state::<AppState>().shutdown.spawn_loops();
             history::spawn_loop(app.handle().clone());
+            backup::spawn_loop(app.handle().clone());
+            autorestart::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -237,6 +242,14 @@ pub fn run() {
             history::delete_all_session_logs,
             history::get_log_limit,
             history::set_log_limit,
+            backup::get_backups,
+            backup::set_backup_policy,
+            backup::create_backup,
+            backup::restore_backup,
+            backup::delete_backup,
+            autorestart::get_restart,
+            autorestart::set_restart_policy,
+            autorestart::cancel_restart,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

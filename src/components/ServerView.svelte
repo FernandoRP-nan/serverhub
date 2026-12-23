@@ -11,11 +11,12 @@
   import ShutdownTab from "./ShutdownTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
   import ModsTab from "./ModsTab.svelte";
+  import BackupsTab from "./BackupsTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "backups";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"], ["history", "Historial"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["backups", "Copias"], ["shutdown", "Apagado"], ["history", "Historial"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -172,6 +173,7 @@
       {:else if tab === "shutdown"}<ShutdownTab {inst} />
       {:else if tab === "history"}<HistoryTab {inst} />
       {:else if tab === "mods"}<ModsTab {inst} />
+      {:else if tab === "backups"}<BackupsTab {inst} />
       {:else}<VersionTab {inst} />{/if}
     {/key}
   </div>
