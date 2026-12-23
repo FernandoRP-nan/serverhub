@@ -327,6 +327,64 @@ pub fn create_instance(
     get_instance(s, id)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub instance: InstanceInfo,
+    pub notes: Vec<String>,
+}
+
+/// Crea un servidor nuevo a partir de un mundo o servidor existente (carpeta o .zip). El origen no se toca.
+#[tauri::command]
+pub async fn import_instance(
+    s: State<'_, AppState>,
+    provider: String,
+    name: String,
+    branch: String,
+    source: String,
+) -> Res<ImportResult> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Escribe un nombre".into());
+    }
+    let p = s.registry.get(&provider)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let inst_root = serverhub_root().join("instances").join(&id);
+    let notes = tokio::task::block_in_place(|| -> Res<Vec<String>> {
+        let plan = crate::world_import::plan(&provider, Path::new(source.trim()))?;
+        let inst = ServerInstance {
+            id: id.clone(),
+            name: name.clone(),
+            provider: provider.clone(),
+            installation_id: String::new(),
+            server_name: plan.server_name.clone().unwrap_or_else(|| slugify(&name)),
+            data_dir: inst_root.join(p.data_dir_name()),
+            admin_password: util::random_password(),
+            auto_update_on_start: true,
+            extra_args: vec![],
+            memory_gb: None,
+            upnp_off: false,
+            created_at: chrono::Utc::now(),
+            shared: None,
+        };
+        let notes = crate::world_import::apply(&plan, p, &inst)?;
+        s.store.write(|cfg| {
+            let mut inst = inst;
+            inst.installation_id = ensure_installation(cfg, p, &branch)?;
+            let ports = p.allocate_ports(&used_ports(&s, cfg));
+            p.apply_ports(&inst, &ports)?;
+            cfg.instances.push(inst);
+            Ok(())
+        })?;
+        Ok(notes)
+    })
+    .inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&inst_root);
+    })?;
+    let instance = s.store.read(|cfg| info(&s, cfg, cfg.instance(&id)?))?;
+    Ok(ImportResult { instance, notes })
+}
+
 #[tauri::command]
 pub fn clone_instance(s: State<'_, AppState>, id: String, new_name: String) -> Res<InstanceInfo> {
     let new_name = new_name.trim().to_string();

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { app, answerFirewall, closeDialog, run, refresh, select, isActive, sharing, toast, cloudStatus } from "../lib/store.svelte";
+  import { open as pickPath } from "@tauri-apps/plugin-dialog";
   import Modal from "./Modal.svelte";
   import CloudForm from "./CloudForm.svelte";
   import type { CloudInput, TestReport } from "../lib/types";
@@ -15,6 +16,9 @@
   let nCustom = $state("");
   let nCopy = $state("");
   let busy = $state(false);
+  // --- importar ---
+  let iSource = $state("");
+  let iNotes = $state<string[]>([]);
   // --- clonar / renombrar ---
   let text = $state("");
   let delFiles = $state(false);
@@ -42,6 +46,9 @@
       jCode = ""; jName = sharing.deviceName;
     } else if (cur.kind === "share" || cur.kind === "convert") {
       sMode = "cloud"; sCloud = emptyCloud(); sReport = null; uploadId = null;
+    } else if (cur.kind === "import") {
+      nProvider = app.providers[0]?.id ?? ""; nName = ""; nBranch = app.providers[0]?.defaultBranch ?? "public"; nCustom = "";
+      nCopy = ""; iSource = ""; iNotes = [];
     } else if (cur.kind === "new") {
       nProvider = app.providers[0]?.id ?? ""; nName = ""; nBranch = app.providers[0]?.defaultBranch ?? "public"; nCustom = "";
       nCopy = cur.copyFrom ?? "";
@@ -68,6 +75,24 @@
     const branch = nBranch === CUSTOM ? nCustom.trim() : nBranch;
     const r = await run(() => api.createInstance(nProvider, nName, branch || prov?.defaultBranch || "public", nCopy || undefined));
     if (r) { await refresh(); select(r.id); closeDialog(); }
+  });
+  const browse = async (dir: boolean) => {
+    const r = await pickPath(dir
+      ? { directory: true, title: "Carpeta del mundo o del servidor" }
+      : { directory: false, title: "Archivo .zip, .mcworld o .wld", filters: [{ name: "Mundo o copia", extensions: ["zip", "mcworld", "wld"] }] });
+    if (typeof r === "string") {
+      iSource = r;
+      if (!nName.trim()) nName = (r.split(/[\\/]/).pop() ?? "").replace(/\.(zip|mcworld|wld)$/i, "");
+    }
+  };
+  const doImport = () => guard(async () => {
+    const branch = nBranch === CUSTOM ? nCustom.trim() : nBranch;
+    const r = await run(() => api.importInstance(nProvider, nName, branch || prov?.defaultBranch || "public", iSource.trim()));
+    if (!r) return;
+    await refresh(); select(r.instance.id);
+    if (r.notes.length) { iNotes = r.notes; toast(r.notes.join(" "), "ok"); }
+    else toast("Importado. Pulsa «Iniciar» para instalar el servidor y abrir el mundo.", "ok");
+    closeDialog();
   });
   const clone = () => guard(async () => {
     if (!d || d.kind !== "clone") return;
@@ -160,6 +185,41 @@
       <div class="foot">
         <button type="button" onclick={closeDialog}>Cancelar</button>
         <button class="primary" disabled={busy || !nName.trim() || !nProvider}>{busy ? "Creando…" : "Crear"}</button>
+      </div>
+    </form>
+  </Modal>
+{:else if d?.kind === "import"}
+  <Modal title="Importar mundo o servidor" onclose={closeDialog}>
+    <form class="f" onsubmit={(e) => { e.preventDefault(); doImport(); }}>
+      <label class="field"><span class="lbl">Juego</span>
+        <select bind:value={nProvider}>{#each app.providers as p}<option value={p.id}>{p.displayName}</option>{/each}</select>
+      </label>
+      <div class="field"><span class="lbl">Qué importar</span>
+        <input type="text" class="mono" bind:value={iSource} placeholder="Carpeta o archivo .zip" />
+        <div class="row">
+          <button type="button" onclick={() => browse(true)}>Elegir carpeta…</button>
+          <button type="button" onclick={() => browse(false)}>Elegir .zip / .wld…</button>
+        </div>
+        <span class="hint">Un mundo suelto o un servidor completo (con su configuración, plugins o mods). Se copia: lo original no se toca.
+          {#if nProvider === "terraria"}Para Terraria basta el archivo .wld.{/if}
+          {#if nProvider === "zomboid"}Para Zomboid, la carpeta que contiene «Server» y «Saves» (normalmente ~/Zomboid).{/if}</span>
+      </div>
+      <label class="field"><span class="lbl">Nombre</span>
+        <input type="text" bind:value={nName} placeholder="Mi servidor" /></label>
+      <label class="field"><span class="lbl">{prov?.steamAppId ? "Rama" : "Tipo de servidor"}</span>
+        <select bind:value={nBranch}>
+          {#each prov?.branches ?? [] as b}<option value={b.key}>{b.label}</option>{/each}
+          {#if prov?.steamAppId}<option value={CUSTOM}>Otra rama…</option>{/if}
+        </select>
+        {#if nBranch === CUSTOM}<input type="text" class="mono" bind:value={nCustom} placeholder="nombre de la rama" />{/if}
+        <span class="hint">Usa la misma versión del mundo o una más nueva: un servidor más viejo no abre mundos de uno más nuevo.</span>
+      </label>
+      {#if prov?.needsEula}
+        <span class="notice small">Al importar un servidor de Minecraft aceptas el EULA de Minecraft (aka.ms/MinecraftEULA).</span>
+      {/if}
+      <div class="foot">
+        <button type="button" onclick={closeDialog}>Cancelar</button>
+        <button class="primary" disabled={busy || !nName.trim() || !iSource.trim()}>{busy ? "Importando…" : "Importar"}</button>
       </div>
     </form>
   </Modal>

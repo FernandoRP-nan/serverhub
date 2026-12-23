@@ -26,6 +26,7 @@
         <h2>Aún no hay servidores</h2>
         <p class="dim">Crea uno para instalarlo, configurarlo y gestionarlo desde aquí.</p>
         <button class="primary big" onclick={() => openDialog({ kind: "new" })}>Instala tu primer servidor</button>
+        <button class="ghost" onclick={() => openDialog({ kind: "import" })}>¿Ya tienes un mundo o servidor? Importarlo</button>
         <button class="ghost" onclick={() => openDialog({ kind: "join" })}>¿Te invitó un amigo? Unirse con código</button>
       </div>
     {/if}
