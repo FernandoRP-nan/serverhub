@@ -1,6 +1,7 @@
 mod autoshutdown;
 mod cloud;
 mod config;
+mod discord;
 mod commands;
 mod history;
 mod installer;
@@ -16,8 +17,10 @@ mod models;
 mod netdiag;
 mod netprobe;
 mod orphan;
+mod players;
 mod process;
 mod providers;
+mod scheduled;
 mod sharing;
 mod steam;
 mod world_import;
@@ -79,6 +82,7 @@ pub fn run() {
             app.state::<AppState>().shutdown.spawn_loops();
             history::spawn_loop(app.handle().clone());
             metrics::spawn_loop(app.handle().clone());
+            scheduled::spawn_loop(app.handle().clone());
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -244,7 +248,18 @@ pub fn run() {
             history::delete_all_session_logs,
             history::get_log_limit,
             history::set_log_limit,
+            discord::get_discord,
+            discord::set_discord,
+            discord::test_discord,
             metrics::get_metrics,
+            players::get_players,
+            players::refresh_players,
+            players::player_action,
+            scheduled::get_schedule,
+            scheduled::set_schedule,
+            scheduled::run_quick,
+            scheduled::send_announcement,
+            scheduled::run_task_now,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

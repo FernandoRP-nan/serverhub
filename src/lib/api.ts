@@ -4,7 +4,7 @@ import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
   ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView, ModHit,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
-  MetricsView, ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
+  DiscordView, MetricsView, ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
 
 export const api = {
@@ -58,6 +58,10 @@ export const api = {
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   // apagado
+  getDiscord: (id: string) => invoke<DiscordView>("get_discord", { id }),
+  setDiscord: (id: string, webhook: string | null, onOpen: boolean, onClose: boolean, onCrash: boolean) =>
+    invoke<DiscordView>("set_discord", { id, webhook, onOpen, onClose, onCrash }),
+  testDiscord: (id: string, webhook: string | null) => invoke<void>("test_discord", { id, webhook }),
   getShutdown: (id: string) => invoke<ShutdownView>("get_shutdown", { id }),
   setShutdownPolicy: (id: string, policy: ShutdownPolicy) => invoke<void>("set_shutdown_policy", { id, policy }),
   shutdownNow: (id: string, action: ShutdownAction) => invoke<void>("shutdown_now", { id, action }),

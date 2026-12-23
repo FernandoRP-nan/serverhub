@@ -275,6 +275,7 @@ impl ProcessManager {
                 let fail = self.with(id, |e| e.fail_reason.clone());
                 crate::history::on_end(&self.app, id, st, fail);
             }
+            crate::discord::on_status(&self.app, id, st);
             if st == ServerStatus::Running {
                 // Cualquier servidor que llegue a "listo" (también recuperados) pasa el diagnóstico de red.
                 crate::netdiag::spawn_session(self.app.clone(), id.to_string());
@@ -290,6 +291,7 @@ impl ProcessManager {
     fn push_log(&self, id: &str, line: &str) {
         crate::netdiag::observe_log(id, line);
         crate::history::observe_line(id, line);
+        crate::players::observe_line(id, line);
         crate::history::write_session_line(id, line);
         self.with(id, |e| {
             if e.logs.len() >= MAX_LOG_LINES {
