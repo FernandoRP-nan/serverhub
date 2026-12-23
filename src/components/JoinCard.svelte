@@ -118,7 +118,7 @@
         {#if !info.upnpStatus || info.upnpStatus === "checking"}
           <p class="small dim"><span class="spin"></span> Comprobando router…</p>
         {:else if info.upnpStatus === "ok"}
-          <p class="small okt">Router: el juego abrió los puertos ✓</p>
+          <p class="small okt">Router: {isPz ? "el juego" : "ServerHub"} abrió los puertos ✓</p>
         {:else if info.upnpStatus === "disabled"}
           <div class="notice small">UPnP está desactivado: abre a mano los puertos {portText} en el router{info.lanIps[0] ? ` hacia ${info.lanIps[0]}` : ""}.</div>
         {:else}

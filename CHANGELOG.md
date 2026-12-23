@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.7.1
+- El diagnóstico del router dice «ServerHub abrió los puertos» en Minecraft y Terraria (antes decía «el juego»).
+
 ## 0.7.0
 - **Túnel de playit.gg para todos los juegos:** ahora también con Minecraft (Java), Minecraft (Bedrock) y Terraria, no solo Project Zomboid. Cada juego crea el túnel que necesita (TCP o UDP) y ajusta su puerto al público. En Java + Bedrock el túnel cubre a los jugadores de Java; Bedrock sigue necesitando puertos abiertos.
 - **Diagnóstico del router para todos los juegos:** en Minecraft y Terraria, ServerHub abre los puertos por UPnP él mismo (y los renueva mientras el servidor corre; los cierra al detenerlo) y lo muestra en el diagnóstico y la consola, junto con la detección de CGNAT / doble router. Se puede desactivar por servidor.
