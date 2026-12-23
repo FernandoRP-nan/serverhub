@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>ServerHub</title>
+<style>
+  :root { --bg:#0f1316; --panel:#171c21; --line:#2a323a; --text:#e6ebef; --dim:#8b97a2; --accent:#4cc38a; --warn:#e5a63b; --bad:#e5645c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  header b { letter-spacing: .06em; text-transform: uppercase; font-size: 13px; color: var(--dim); }
+  main { padding: 12px; display: grid; gap: 12px; max-width: 560px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; }
+  .name { font-weight: 650; font-size: 17px; overflow-wrap: anywhere; }
+  .dim { color: var(--dim); font-size: 14px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.running { background: var(--accent); }
+  .dot.starting, .dot.updating, .dot.stopping { background: var(--warn); }
+  .dot.crashed, .dot.updateFailed { background: var(--bad); }
+  button { font: inherit; font-weight: 600; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #222a31; color: var(--text); min-height: 48px; flex: 1; }
+  button:active { filter: brightness(1.25); }
+  button:disabled { opacity: .45; }
+  button.go { background: var(--accent); color: #07140d; border-color: transparent; }
+  button.danger { color: var(--bad); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  input { font: inherit; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0c1013; color: var(--text); }
+  .banner { border-color: var(--warn); }
+  .err { color: var(--bad); font-size: 14px; min-height: 1.2em; }
+  .names { font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><b>▣ ServerHub</b><span class="dim" id="host"></span></header>
+<main>
+  <section class="card" id="login" hidden>
+    <div class="name">Código de acceso</div>
+    <div class="dim">Está en ServerHub, en el engranaje ⚙ → «Control desde el celular».</div>
+    <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega el código aquí">
+    <button class="go" id="enter">Entrar</button>
+    <div class="err" id="loginErr"></div>
+  </section>
+  <div id="app" hidden>
+    <div class="card banner" id="pending" hidden>
+      <div id="pendingText"></div>
+      <button id="cancel">Cancelar</button>
+    </div>
+    <div id="list" style="display:grid;gap:12px"></div>
+    <section class="card" id="pc" hidden>
+      <div class="name">Esta PC</div>
+      <div class="dim">Detiene el servidor, espera a que el mundo esté guardado y luego actúa sobre la PC. Después no podrás encenderla desde aquí.</div>
+      <div class="btns">
+        <button class="danger" data-pc="pc">Apagar</button>
+        <button data-pc="suspend">Suspender</button>
+        <button data-pc="hibernate">Hibernar</button>
+      </div>
+    </section>
+    <div class="err" id="err"></div>
+    <div class="row" style="justify-content:center"><button id="logout" style="flex:none;min-height:40px">Salir</button></div>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var KEY = "serverhub-code";
+  var token = null;
+  try { token = localStorage.getItem(KEY); } catch (e) {}
+  var m = /[#&]k=([0-9a-fA-F]+)/.exec(location.hash);
+  if (m) {
+    token = m[1];
+    try { localStorage.setItem(KEY, token); } catch (e) {}
+    history.replaceState(null, "", location.pathname);
+  }
+  var $ = function (id) { return document.getElementById(id); };
+  var timer = null, state = null, busy = false;
+  var LABEL = { stopped: "Apagado", updating: "Actualizando…", starting: "Iniciando…", running: "En marcha", stopping: "Deteniendo…", crashed: "Se cayó", updateFailed: "Falló la actualización" };
+
+  function show(loggedIn) {
+    $("login").hidden = loggedIn;
+    $("app").hidden = !loggedIn;
+  }
+  function call(method, path, body) {
+    var opts = { method: method, headers: { "Authorization": "Bearer " + token } };
+    if (body) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.status === 401 || r.status === 429) { var e = new Error(j.error || "Acceso denegado"); e.auth = r.status === 401; throw e; }
+        if (!r.ok) throw new Error(j.error || "Error " + r.status);
+        return j;
+      });
+    });
+  }
+  function fail(e) {
+    if (e && e.auth) { logout(true, e.message); return; }
+    $("err").textContent = (e && e.message) || "Sin conexión con el PC";
+  }
+  function logout(keepMsg, msg) {
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    token = null; clearTimeout(timer); show(false);
+    $("loginErr").textContent = keepMsg ? msg : "";
+  }
+  function tick() {
+    clearTimeout(timer);
+    call("GET", "/api/state").then(function (s) { state = s; $("err").textContent = ""; render(); }, fail)
+      .then(function () { if (token) timer = setTimeout(tick, 4000); });
+  }
+  function act(path, body, after) {
+    if (busy) return; busy = true;
+    $("err").textContent = "";
+    call("POST", path, body).then(function (r) { busy = false; if (after) after(r); tick(); }, function (e) { busy = false; fail(e); });
+  }
+  function start(id, confirmed) {
+    act("/api/start", { id: id, confirmed: !!confirmed }, function (r) {
+      var o = r.outcome || {};
+      if (o.kind === "wait") $("err").textContent = o.message || "Sincronizando, espera un momento.";
+      else if (o.kind === "confirm") {
+        if (confirm((o.messages || []).join("\n\n") + "\n\n¿Iniciar de todos modos?")) { busy = false; start(id, true); }
+      }
+    });
+  }
+  function btn(text, cls, fn, disabled) {
+    var b = document.createElement("button");
+    b.textContent = text; if (cls) b.className = cls; b.disabled = !!disabled; b.addEventListener("click", fn);
+    return b;
+  }
+  function render() {
+    $("host").textContent = state.host || "";
+    var list = $("list"); list.textContent = "";
+    state.servers.forEach(function (s) {
+      var card = document.createElement("section"); card.className = "card";
+      var top = document.createElement("div"); top.className = "row";
+      var dot = document.createElement("span"); dot.className = "dot " + s.status;
+      var g = document.createElement("div"); g.className = "grow";
+      var n = document.createElement("div"); n.className = "name"; n.textContent = s.name;
+      var d = document.createElement("div"); d.className = "dim";
+      var active = s.status === "running" || s.status === "starting" || s.status === "updating" || s.status === "stopping";
+      var txt = (LABEL[s.status] || s.status) + " · " + s.game;
+      if (s.status === "running") txt += s.players == null ? " · jugadores: sin dato" : " · " + s.players + (s.players === 1 ? " jugador" : " jugadores");
+      d.textContent = txt;
+      g.appendChild(n); g.appendChild(d); top.appendChild(dot); top.appendChild(g); card.appendChild(top);
+      if (s.names && s.names.length) {
+        var nm = document.createElement("div"); nm.className = "names";
+        nm.textContent = "Han entrado en esta sesión: " + s.names.join(", ");
+        card.appendChild(nm);
+      }
+      var bt = document.createElement("div"); bt.className = "btns";
+      if (!active) bt.appendChild(btn("Encender", "go", function () { start(s.id, false); }));
+      else {
+        bt.appendChild(btn("Reiniciar", "", function () { if (confirm("¿Reiniciar " + s.name + "?" + (s.players ? " Hay jugadores conectados." : ""))) act("/api/restart", { id: s.id }); }, s.status !== "running"));
+        bt.appendChild(btn("Apagar", "danger", function () { if (confirm("¿Apagar " + s.name + "?" + (s.players ? " Hay jugadores conectados; se les avisará." : ""))) act("/api/stop", { id: s.id }); }, s.status === "stopping"));
+      }
+      card.appendChild(bt); list.appendChild(card);
+    });
+    if (!state.servers.length) { var e = document.createElement("div"); e.className = "dim"; e.textContent = "No hay servidores en este PC."; list.appendChild(e); }
+    var p = state.pending;
+    $("pending").hidden = !p;
+    if (p) {
+      var secs = Math.max(0, Math.round((p.atMs - Date.now()) / 1000));
+      var what = { server: "Se apagará el servidor", restart: "Se reiniciará el servidor", pc: "Se apagará la PC", suspend: "Se suspenderá la PC", hibernate: "Se hibernará la PC" }[p.action] || "Apagado en curso";
+      $("pendingText").textContent = what + " en " + secs + " s. " + (p.reason || "");
+    }
+    $("pc").hidden = !(state.allowPc && state.servers.length);
+  }
+  $("cancel").addEventListener("click", function () { act("/api/cancel", {}); });
+  $("logout").addEventListener("click", function () { logout(false); });
+  document.querySelectorAll("[data-pc]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var a = b.getAttribute("data-pc");
+      var w = { pc: "apagar la PC", suspend: "suspender la PC", hibernate: "hibernar la PC" }[a];
+      if (state && state.servers.length && confirm("¿Seguro que quieres " + w + "? Se detendrán los servidores primero.")) act("/api/pc", { id: state.servers[0].id, action: a });
+    });
+  });
+  $("enter").addEventListener("click", function () {
+    var v = $("code").value.trim();
+    if (!/^[0-9a-fA-F]{32}$/.test(v)) { $("loginErr").textContent = "El código son 32 letras y números."; return; }
+    token = v; try { localStorage.setItem(KEY, v); } catch (e) {}
+    $("loginErr").textContent = ""; show(true); tick();
+  });
+  if (token) { show(true); tick(); } else show(false);
+})();
+</script>
+</body>
+</html>
