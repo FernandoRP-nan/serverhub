@@ -53,6 +53,7 @@
   <div class="foot">
     <div class="adds">
       <button class="add" onclick={() => openDialog({ kind: "new" })}>+ Nuevo servidor</button>
+      <button class="add" onclick={() => openDialog({ kind: "import" })}>Importar mundo o servidor</button>
       <button class="add" onclick={() => openDialog({ kind: "join" })}>Unirse con código</button>
     </div>
     <button class="ghost gear" title="Ajustes generales" onclick={(e) => { e.stopPropagation(); gearOpen = !gearOpen; }}>⚙</button>

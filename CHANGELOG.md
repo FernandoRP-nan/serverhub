@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.8.0
+- **Importar mundos y servidores existentes:** nuevo botón «Importar mundo o servidor». Eliges una carpeta o un `.zip` y ServerHub lo copia a un servidor nuevo sin tocar el original. Funciona con Minecraft: Java (mundo suelto o servidor completo, con plugins y configuración), Minecraft: Bedrock (carpeta, `.zip` o `.mcworld`), Terraria (archivo `.wld` o carpeta/`.zip`) y Project Zomboid (carpeta con «Server» y «Saves»). Si eliges el juego equivocado, te dice qué encontró.
+
 ## 0.7.1
 - El diagnóstico del router dice «ServerHub abrió los puertos» en Minecraft y Terraria (antes decía «el juego»).
 

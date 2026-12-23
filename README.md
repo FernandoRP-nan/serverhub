@@ -8,6 +8,7 @@ Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 
 - Inicia y detiene servidores, con consola en vivo, registro persistente y detección de caídas.
 - **Editor visual de configuración** con pestañas Servidor y Mundo: campos con descripción, valores por defecto, listas y validación, sin tocar los archivos `.ini` ni `.lua` a mano.
 - **Memoria RAM por PC**: cada equipo elige cuánta RAM usa el servidor; se lanza Java directamente.
+- **Importar** un mundo o servidor que ya tenías (carpeta o `.zip`) de Minecraft Java/Bedrock, Terraria o Zomboid, sin tocar el original.
 - Varias instancias, clonado, ramas de versión y bandeja del sistema (los servidores siguen vivos al cerrar la ventana).
 - **Modo amigos**: comparte un servidor con tus amigos. El mundo se sincroniza entre PCs con la **Nube del grupo** (S3 / Cloudflare R2, recomendado) o con Syncthing (incluido en la app), y solo una persona a la vez actúa como anfitrión.
 - **Lista de miembros** con presencia en la nube del grupo y tarjeta **Cómo unirse** con IP, puerto y contraseña del servidor para tus amigos.

@@ -1,6 +1,6 @@
 [package]
 name = "serverhub"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 
 [lib]
@@ -39,6 +39,7 @@ tauri-plugin-process = "2.4.0"
 sysinfo = { version = "0.36", default-features = false, features = ["system"] }
 if-addrs = "0.13"
 igd-next = { version = "0.18.0", features = ["aio_tokio"] }
+tauri-plugin-dialog = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -17,6 +17,7 @@ mod process;
 mod providers;
 mod sharing;
 mod steam;
+mod world_import;
 mod store;
 mod tunnel;
 mod util;
@@ -44,6 +45,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -149,6 +151,7 @@ pub fn run() {
             commands::list_instances,
             commands::get_instance,
             commands::create_instance,
+            commands::import_instance,
             commands::clone_instance,
             commands::rename_instance,
             commands::delete_instance,
