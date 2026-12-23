@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CloudInput, CloudStatus, ConnMode, TunnelPairEvent, TunnelView, FirewallStatus, HostInfo, ProbeResult, TestReport, VersionInfo,
-  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView,
+  ConfigFile, ConfigDoc, FieldValue, HandoffDoneEvent, InstanceInfo, SharingSnapshot, StartOutcome, InstancePatch, ProviderInfo, ServerLogEvent, ServerLogClearEvent, HistoryView, ModsView,
   ServerStatusEvent, ServerErrorEvent, UpdateProgressEvent, UpdateStatus,
   ShutdownAction, ShutdownPolicy, ShutdownView, PendingShutdown, RemoteShutdownView,
 } from "./types";
@@ -24,6 +24,12 @@ export const api = {
   readConfigFile: (id: string, fileId: string) => invoke<string>("read_config_file", { id, fileId }),
   writeConfigFile: (id: string, fileId: string, content: string) =>
     invoke<void>("write_config_file", { id, fileId, content }),
+  listMods: (id: string) => invoke<ModsView>("list_mods", { id }),
+  addModFiles: (id: string, paths: string[]) => invoke<number>("add_mod_files", { id, paths }),
+  addModUrl: (id: string, url: string) => invoke<string>("add_mod_url", { id, url }),
+  addModId: (id: string, group: string, value: string) => invoke<void>("add_mod_id", { id, group, value }),
+  setModEnabled: (id: string, key: string, enabled: boolean) => invoke<void>("set_mod_enabled", { id, key, enabled }),
+  removeMod: (id: string, key: string, group: string) => invoke<void>("remove_mod", { id, key, group }),
   getConfigSchema: (id: string) => invoke<ConfigDoc[]>("get_config_schema", { id }),
   saveConfigChanges: (id: string, docId: string, changes: Record<string, FieldValue>) =>
     invoke<void>("save_config_changes", { id, docId, changes }),

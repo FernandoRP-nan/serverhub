@@ -196,7 +196,10 @@ impl GameProvider for Minecraft {
             let dst = cwd.join("plugins");
             fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
             for e in fs::read_dir(&src).map_err(|e| e.to_string())?.flatten() {
-                if e.path().extension().map(|x| x == "jar").unwrap_or(false) {
+                // Si el usuario lo desactivó (.jar.disabled), no se vuelve a copiar.
+                let mut off = e.file_name();
+                off.push(".disabled");
+                if e.path().extension().map(|x| x == "jar").unwrap_or(false) && !dst.join(off).exists() {
                     fs::copy(e.path(), dst.join(e.file_name())).map_err(|e| e.to_string())?;
                 }
             }

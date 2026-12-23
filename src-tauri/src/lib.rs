@@ -9,6 +9,7 @@ mod hostinfo;
 mod import;
 mod logfile;
 mod memory;
+mod mods;
 mod models;
 mod netdiag;
 mod netprobe;
@@ -156,6 +157,12 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::list_config_files,
+            commands::list_mods,
+            commands::add_mod_files,
+            commands::add_mod_url,
+            commands::add_mod_id,
+            commands::set_mod_enabled,
+            commands::remove_mod,
             commands::read_config_file,
             commands::write_config_file,
             commands::get_config_schema,
