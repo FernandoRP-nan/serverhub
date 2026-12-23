@@ -458,6 +458,9 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
         }
         Ok(())
     })?;
+    if delete_files {
+        crate::backup::forget_instance(&id);
+    }
     if syncthing {
         s.sync.after_instance_removed().await;
     }
@@ -599,13 +602,18 @@ fn move_to_branch(s: &AppState, id: &str, branch: &str) -> Res<()> {
 }
 
 #[tauri::command]
-pub fn change_branch(s: State<'_, AppState>, id: String, branch: String) -> Res<InstanceInfo> {
+pub async fn change_branch(app: AppHandle, s: State<'_, AppState>, id: String, branch: String) -> Res<InstanceInfo> {
+    ensure_stopped(&s, &id)?;
+    crate::backup::before(&app, &id, crate::backup::Kind::PreUpdate, "Antes de cambiar de versión").await;
     move_to_branch(&s, &id, &branch)?;
     get_instance(s, id)
 }
 
 #[tauri::command]
-pub async fn update_installation(s: State<'_, AppState>, id: String, validate: Option<bool>) -> Res<()> {
+pub async fn update_installation(app: AppHandle, s: State<'_, AppState>, id: String, validate: Option<bool>) -> Res<()> {
+    if validate != Some(true) && !s.procs.status(&id).is_active() {
+        crate::backup::before(&app, &id, crate::backup::Kind::PreUpdate, "Antes de actualizar el servidor").await;
+    }
     do_update_installation(&s, id, validate.unwrap_or(false)).await
 }
 
@@ -752,6 +760,9 @@ pub async fn start_instance(app: AppHandle, s: State<'_, AppState>, id: String, 
     }
     if shared {
         s.sync.acquire_lock(&id)?;
+    }
+    if plan.update.is_some() {
+        crate::backup::before(&app, &id, crate::backup::Kind::PreUpdate, "Antes de actualizar al iniciar").await;
     }
     if let Err(e) = s.procs.start(plan) {
         if shared {
@@ -916,38 +927,43 @@ pub fn list_mods(s: State<'_, AppState>, id: String) -> Res<crate::mods::ModsVie
 }
 
 #[tauri::command]
-pub fn add_mod_files(s: State<'_, AppState>, id: String, paths: Vec<String>) -> Res<usize> {
+pub async fn add_mod_files(app: AppHandle, s: State<'_, AppState>, id: String, paths: Vec<String>) -> Res<usize> {
     ensure_stopped(&s, &id)?;
     let (_, lay) = mods_ctx(&s, &id)?;
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    crate::backup::before(&app, &id, crate::backup::Kind::PreMods, "Antes de cambiar mods").await;
     crate::mods::add_files(&lay, &paths)
 }
 
 #[tauri::command]
-pub async fn add_mod_url(s: State<'_, AppState>, id: String, url: String) -> Res<String> {
+pub async fn add_mod_url(app: AppHandle, s: State<'_, AppState>, id: String, url: String) -> Res<String> {
     ensure_stopped(&s, &id)?;
     let (_, lay) = mods_ctx(&s, &id)?;
+    crate::backup::before(&app, &id, crate::backup::Kind::PreMods, "Antes de cambiar mods").await;
     crate::mods::add_from_url(&lay, &url).await
 }
 
 #[tauri::command]
-pub fn add_mod_id(s: State<'_, AppState>, id: String, group: String, value: String) -> Res<()> {
+pub async fn add_mod_id(app: AppHandle, s: State<'_, AppState>, id: String, group: String, value: String) -> Res<()> {
     ensure_stopped(&s, &id)?;
     let (inst, _) = mods_ctx(&s, &id)?;
+    crate::backup::before(&app, &id, crate::backup::Kind::PreMods, "Antes de cambiar mods").await;
     crate::mods::add_id(provider(&s, &inst.provider)?, &inst, &group, &value)
 }
 
 #[tauri::command]
-pub fn set_mod_enabled(s: State<'_, AppState>, id: String, key: String, enabled: bool) -> Res<()> {
+pub async fn set_mod_enabled(app: AppHandle, s: State<'_, AppState>, id: String, key: String, enabled: bool) -> Res<()> {
     ensure_stopped(&s, &id)?;
     let (_, lay) = mods_ctx(&s, &id)?;
+    crate::backup::before(&app, &id, crate::backup::Kind::PreMods, "Antes de cambiar mods").await;
     crate::mods::set_enabled(&lay, &key, enabled)
 }
 
 #[tauri::command]
-pub fn remove_mod(s: State<'_, AppState>, id: String, key: String, group: String) -> Res<()> {
+pub async fn remove_mod(app: AppHandle, s: State<'_, AppState>, id: String, key: String, group: String) -> Res<()> {
     ensure_stopped(&s, &id)?;
     let (inst, lay) = mods_ctx(&s, &id)?;
+    crate::backup::before(&app, &id, crate::backup::Kind::PreMods, "Antes de cambiar mods").await;
     match lay {
         crate::mods::Layout::Ids => crate::mods::remove_id(provider(&s, &inst.provider)?, &inst, &group, &key),
         _ => crate::mods::remove_file(&lay, &key),

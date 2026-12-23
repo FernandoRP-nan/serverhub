@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.16.0
+- **Copias de seguridad en todos los juegos:** nueva pestaña «Copias». Guarda el mundo, la configuración y los plugins en un `.zip` por copia (carpeta de ServerHub, «Abrir carpeta» desde la pestaña).
+  - **Automáticas** (activadas de fábrica): cada hora con el servidor encendido (configurable, 15 min a 12 h), y al detenerse o caerse. Si nada cambió no se repite. Se conservan las últimas 10 automáticas; las manuales nunca se borran solas.
+  - **Restaurar en un clic** con el servidor detenido. Antes se guarda una copia del estado actual, así que también se puede deshacer la restauración.
+  - **Copia previa** al actualizar, cambiar de versión (también la actualización al iniciar) y al añadir, quitar o desactivar mods. Se pueden desactivar por separado.
+  - En servidores compartidos, tras restaurar hay que subir el mundo desde «Amigos» para que los demás reciban esa versión.
+- **Reinicio automático si el servidor se cae** (activado de fábrica, 3 intentos): espera 15 s, 30 s, 60 s entre intentos y deja terminar la copia de la caída. Solo reinicia servidores que ya estaban en marcha (un fallo al arrancar no se repite) y nunca las paradas pedidas. El contador se reinicia si el servidor aguanta 10 min encendido o lo inicias tú. Se configura y cancela en la pestaña «Copias».
+
 ## 0.15.0
 - **Cuatro juegos nuevos**, con SteamCMD: **Valheim**, **Palworld**, **Satisfactory** y **7 Days to Die**. Se crean desde «Nuevo servidor» como los demás, con editor de ajustes, consola, firewall, UPnP, copias en la Nube y modo amigos.
   - **Valheim:** nombre, contraseña (mínimo 5 caracteres), mundo, dificultad, lista pública y juego cruzado; listas de administradores, bloqueados y lista blanca. Admite el túnel de playit.gg. Se detiene con Ctrl+C (en Windows, cierre normal).
