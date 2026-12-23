@@ -1,10 +1,10 @@
 # ServerHub
 
-Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 2 y Svelte 5. Soporta **Project Zomboid**, **Minecraft** (Java, Bedrock y mixto con Geyser/Floodgate) y **Terraria** (normal y tModLoader), y está pensado para añadir más juegos.
+Gestor de servidores de juegos de escritorio (Windows y Linux), hecho con Tauri 2 y Svelte 5. Soporta **Project Zomboid**, **Minecraft** (Java, Bedrock y mixto con Geyser/Floodgate) **Terraria** (normal y tModLoader), **Valheim**, **Palworld**, **Satisfactory** y **7 Days to Die**, y está pensado para añadir más juegos.
 
 ## Qué hace
 
-- Instala, actualiza y repara servidores dedicados con SteamCMD (Project Zomboid) o descargándolos de la fuente oficial (Minecraft, Terraria).
+- Instala, actualiza y repara servidores dedicados con SteamCMD (Project Zomboid, Valheim, Palworld, Satisfactory, 7 Days to Die) o descargándolos de la fuente oficial (Minecraft, Terraria).
 - Inicia y detiene servidores, con consola en vivo, registro persistente y detección de caídas.
 - **Editor visual de configuración** con pestañas Servidor y Mundo: campos con descripción, valores por defecto, listas y validación, sin tocar los archivos `.ini` ni `.lua` a mano.
 - **Memoria RAM por PC**: cada equipo elige cuánta RAM usa el servidor; se lanza Java directamente.
