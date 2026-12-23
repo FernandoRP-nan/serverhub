@@ -162,7 +162,14 @@ fn own_plan(app: &AppHandle, id: &str) -> (Vec<(u16, bool)>, bool, bool, String)
             let p = s.registry.get(&inst.provider).ok()?;
             let ci = p.connection_info(inst)?;
             let tcp = p.protocol() == crate::providers::Protocol::Tcp;
-            Some((mapping_ports(tcp, ci.port, ci.udp_port), inst.upnp_off, inst.provider != "zomboid", format!("ServerHub {}", inst.name)))
+            let mut maps = mapping_ports(tcp, ci.port, ci.udp_port);
+            for (port, proto) in p.extra_ports(inst) {
+                let t = proto == crate::providers::Protocol::Tcp;
+                if port != 0 && !maps.contains(&(port, t)) {
+                    maps.push((port, t));
+                }
+            }
+            Some((maps, inst.upnp_off, inst.provider != "zomboid", format!("ServerHub {}", inst.name)))
         })
         .unwrap_or_default()
 }

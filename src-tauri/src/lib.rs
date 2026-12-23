@@ -1,4 +1,6 @@
+mod autorestart;
 mod autoshutdown;
+mod backup;
 mod cloud;
 mod config;
 mod discord;
@@ -19,7 +21,9 @@ mod netprobe;
 mod orphan;
 mod players;
 mod process;
+mod remote_console;
 mod providers;
+mod safety;
 mod remote;
 mod scheduled;
 mod sharing;
@@ -82,6 +86,8 @@ pub fn run() {
             app.state::<AppState>().cloud.spawn_auto_pull_loop();
             app.state::<AppState>().shutdown.spawn_loops();
             history::spawn_loop(app.handle().clone());
+            backup::spawn_loop(app.handle().clone());
+            autorestart::spawn_loop(app.handle().clone());
             app.manage(remote::RemoteManager::new(app.handle().clone()));
             app.state::<remote::RemoteManager>().spawn_start(app.handle());
             metrics::spawn_loop(app.handle().clone());
@@ -251,6 +257,14 @@ pub fn run() {
             history::delete_all_session_logs,
             history::get_log_limit,
             history::set_log_limit,
+            backup::get_backups,
+            backup::set_backup_policy,
+            backup::create_backup,
+            backup::restore_backup,
+            backup::delete_backup,
+            autorestart::get_restart,
+            autorestart::set_restart_policy,
+            autorestart::cancel_restart,
             remote::remote_get,
             remote::remote_set,
             remote::remote_regenerate,

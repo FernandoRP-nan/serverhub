@@ -13,13 +13,14 @@
   import HistoryTab from "./HistoryTab.svelte";
   import MetricsTab from "./MetricsTab.svelte";
   import ModsTab from "./ModsTab.svelte";
+  import BackupsTab from "./BackupsTab.svelte";
   import PlayersTab from "./PlayersTab.svelte";
   import ScheduleTab from "./ScheduleTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "metrics" | "players" | "schedule" | "discord";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "metrics" | "players" | "schedule" | "discord" | "backups";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["players", "Jugadores"], ["schedule", "Programado"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"], ["metrics", "Rendimiento"], ["discord", "Discord"], ["history", "Historial"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["players", "Jugadores"], ["schedule", "Programado"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["backups", "Copias"], ["shutdown", "Apagado"], ["metrics", "Rendimiento"], ["discord", "Discord"], ["history", "Historial"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -178,6 +179,7 @@
       {:else if tab === "history"}<HistoryTab {inst} />
       {:else if tab === "metrics"}<MetricsTab {inst} />
       {:else if tab === "mods"}<ModsTab {inst} />
+      {:else if tab === "backups"}<BackupsTab {inst} />
       {:else if tab === "players"}<PlayersTab {inst} />
       {:else if tab === "schedule"}<ScheduleTab {inst} />
       {:else}<VersionTab {inst} />{/if}

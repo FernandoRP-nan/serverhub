@@ -412,8 +412,18 @@ pub fn target(s: &AppState, id: &str) -> Res<(String, String, Vec<u16>, Vec<u16>
             None if p.protocol() == crate::providers::Protocol::Tcp => (vec![], p.ports(inst)),
             None => (p.ports(inst), vec![]),
         };
+        for (port, proto) in p.extra_ports(inst) {
+            match proto {
+                crate::providers::Protocol::Udp => udp.push(port),
+                crate::providers::Protocol::Tcp => tcp.push(port),
+            }
+        }
         udp.retain(|x| *x != 0);
+        udp.sort_unstable();
+        udp.dedup();
         tcp.retain(|x| *x != 0);
+        tcp.sort_unstable();
+        tcp.dedup();
         Ok::<_, String>((ins.id.clone(), program, udp, tcp))
     })
 }
