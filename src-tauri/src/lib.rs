@@ -1,6 +1,7 @@
 mod autoshutdown;
 mod cloud;
 mod config;
+mod discord;
 mod commands;
 mod history;
 mod installer;
@@ -249,6 +250,9 @@ pub fn run() {
             remote::remote_get,
             remote::remote_set,
             remote::remote_regenerate,
+            discord::get_discord,
+            discord::set_discord,
+            discord::test_discord,
             metrics::get_metrics,
             players::get_players,
             players::refresh_players,

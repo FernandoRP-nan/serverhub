@@ -275,6 +275,7 @@ impl ProcessManager {
                 let fail = self.with(id, |e| e.fail_reason.clone());
                 crate::history::on_end(&self.app, id, st, fail);
             }
+            crate::discord::on_status(&self.app, id, st);
             if st == ServerStatus::Running {
                 // Cualquier servidor que llegue a "listo" (también recuperados) pasa el diagnóstico de red.
                 crate::netdiag::spawn_session(self.app.clone(), id.to_string());

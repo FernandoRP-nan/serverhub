@@ -427,6 +427,7 @@ pub async fn delete_instance(s: State<'_, AppState>, id: String, delete_files: b
         let inst = cfg.instance(&id)?.clone();
         let root = serverhub_root();
         cfg.instances.retain(|i| i.id != id);
+        cfg.discord.remove(&id);
         if delete_files {
             // Solo se borran datos creados por ServerHub; nunca ~/Zomboid ni instalaciones externas.
             let inst_root = root.join("instances").join(&inst.id);
