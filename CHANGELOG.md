@@ -1,9 +1,13 @@
 # Cambios
 
-## 0.11.0
+## 0.12.0
 - **Plugins y mods sincronizados con el grupo:** en servidores compartidos, los `.jar` de `plugins/` y `mods/` (y los desactivados) viajan con el mundo, igual que sus configuraciones, para que cualquiera pueda alojar. Geyser y Floodgate no se sincronizan: ServerHub los instala en cada PC.
 - **Exportar paquete para jugadores:** desde la pestaña Mods, un `.zip` con los mods activos y un LEEME con el cargador, la versión y los pasos (Fabric, Forge, NeoForge, tModLoader; en Zomboid, la lista del Workshop).
 - **Buscador de mods y plugins** (Modrinth) dentro de la pestaña Mods: solo muestra lo compatible con la versión de Minecraft y el cargador del servidor, instala las dependencias obligatorias, comprueba la firma de la descarga y reemplaza la versión anterior del mismo mod.
+
+## 0.11.0
+- **Pestaña «Rendimiento»** en cada servidor: gráficas de procesador, memoria y jugadores de la última hora, medidas cada 5 segundos mientras el servidor está en marcha.
+- **Alerta de servidor lento:** si el procesador pasa del 90 % o la memoria del equipo del 92 % durante un minuto seguido, ServerHub avisa con una notificación y un mensaje en la pestaña, con consejos para arreglarlo.
 
 ## 0.10.0
 - **Minecraft: Fabric, Forge y NeoForge** como nuevos tipos de servidor, con su carpeta `mods/` gestionada desde la pestaña «Mods». Fabric: versiones estables de Minecraft. Forge: desde 1.17.1. NeoForge: desde 1.20.2. Forge y NeoForge se instalan con su instalador oficial (descarga Minecraft y bibliotecas; tarda unos minutos).
