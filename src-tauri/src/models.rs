@@ -150,6 +150,9 @@ pub struct Config {
     /// Cuántos registros de sesión se conservan por servidor (None = valor por defecto).
     #[serde(default)]
     pub session_logs_keep: Option<u32>,
+    /// Aviso en Discord por servidor (`instance id`). Contiene el webhook; nunca se envía completo a la interfaz.
+    #[serde(default)]
+    pub discord: std::collections::HashMap<String, crate::discord::DiscordConf>,
 }
 
 impl Config {

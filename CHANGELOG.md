@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.14.0
+- **Avisos en Discord:** nueva pestaña «Discord» en cada servidor. Pega un webhook de tu canal y ServerHub publica un mensaje cuando el servidor **abre** (con la dirección para entrar: túnel de playit o IP pública y puerto), **cierra** o **se cae** (con el motivo). Cada aviso se activa por separado y hay un botón «Enviar prueba». El webhook se guarda solo en esta PC y la interfaz nunca lo muestra completo.
+
 ## 0.13.0
 - **Pestaña «Jugadores»:** quién está conectado, y expulsar (con motivo), bloquear, dar o quitar permisos de administrador y manejar la lista blanca sin escribir comandos. También por nombre, para quien no está conectado, y con las listas guardadas del servidor (lista blanca, administradores y bloqueados).
   - **Minecraft: Java:** expulsar, bloquear y desbloquear, administradores y lista blanca (con interruptor para activarla).

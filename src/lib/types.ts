@@ -289,6 +289,7 @@ export interface ModsView {
   groups: ModGroup[]; items: ModItem[];
 }
 
+export interface DiscordView { hasWebhook: boolean; hint: string; onOpen: boolean; onClose: boolean; onCrash: boolean }
 export interface MetricSample { t: number; cpu: number; ramMb: number; players: number | null }
 export interface MetricsAlert { kind: "cpu" | "ram"; message: string }
 export interface MetricsView { samples: MetricSample[]; alert: MetricsAlert | null; totalRamMb: number; cpuThreads: number; intervalSecs: number }
