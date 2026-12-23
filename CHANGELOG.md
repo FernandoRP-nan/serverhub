@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.0
+- **Minecraft: Fabric, Forge y NeoForge** como nuevos tipos de servidor, con su carpeta `mods/` gestionada desde la pestaña «Mods». Fabric: versiones estables de Minecraft. Forge: desde 1.17.1. NeoForge: desde 1.20.2. Forge y NeoForge se instalan con su instalador oficial (descarga Minecraft y bibliotecas; tarda unos minutos).
+- **Elegir la versión de Minecraft** (también anteriores) en Vanilla, Paper, «Java + Bedrock», Fabric, Forge y NeoForge, al crear el servidor y desde la pestaña Versión. Sin elegir, se usa la última.
+- **Java adecuado por versión:** los Minecraft que piden Java 8 o 17 ya no se ejecutan con un Java más nuevo; ServerHub descarga el Java exacto (Temurin) si falta.
+
 ## 0.9.0
 - **Pestaña «Mods»** en cada servidor: ver, añadir, activar/desactivar y quitar mods y plugins sin tocar carpetas.
   - **Minecraft (Paper y «Java + Bedrock»):** plugins `.jar`; desactivar los renombra a `.jar.disabled`. Geyser y Floodgate se pueden desactivar pero no quitar.

@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { api } from "../lib/api";
   import { app, answerFirewall, closeDialog, run, refresh, select, isActive, sharing, toast, cloudStatus } from "../lib/store.svelte";
   import { open as pickPath } from "@tauri-apps/plugin-dialog";
   import Modal from "./Modal.svelte";
   import CloudForm from "./CloudForm.svelte";
+  import McVersion from "./McVersion.svelte";
   import type { CloudInput, TestReport } from "../lib/types";
 
   const d = $derived(app.dialog);
@@ -14,6 +16,7 @@
   let nName = $state("");
   let nBranch = $state("public");
   let nCustom = $state("");
+  let nVer = $state("");
   let nCopy = $state("");
   let busy = $state(false);
   // --- importar ---
@@ -64,15 +67,25 @@
   });
   $effect(() => {
     // al copiar, la rama por defecto es la del original
-    if (nCopy) { const s = app.instances.find((i) => i.id === nCopy); if (s) nBranch = s.branch; }
+    if (nCopy) { const s = app.instances.find((i) => i.id === nCopy); if (s) { const [b, v] = s.branch.split(":"); nBranch = b; nVer = v ?? ""; } }
   });
+
+  $effect(() => {
+    // otra rama = otra lista de versiones
+    nBranch;
+    untrack(() => {
+      const src = nCopy ? app.instances.find((i) => i.id === nCopy)?.branch.split(":")[0] : undefined;
+      if (src !== nBranch) nVer = "";
+    });
+  });
+  const fullBranch = () => (nBranch === CUSTOM ? nCustom.trim() : nBranch + (nVer ? `:${nVer}` : ""));
 
   async function guard(fn: () => Promise<void>) {
     busy = true;
     try { await fn(); } finally { busy = false; }
   }
   const create = () => guard(async () => {
-    const branch = nBranch === CUSTOM ? nCustom.trim() : nBranch;
+    const branch = fullBranch();
     const r = await run(() => api.createInstance(nProvider, nName, branch || prov?.defaultBranch || "public", nCopy || undefined));
     if (r) { await refresh(); select(r.id); closeDialog(); }
   });
@@ -86,7 +99,7 @@
     }
   };
   const doImport = () => guard(async () => {
-    const branch = nBranch === CUSTOM ? nCustom.trim() : nBranch;
+    const branch = fullBranch();
     const r = await run(() => api.importInstance(nProvider, nName, branch || prov?.defaultBranch || "public", iSource.trim()));
     if (!r) return;
     await refresh(); select(r.instance.id);
@@ -177,6 +190,7 @@
           <span class="notice small">Los mundos copiados pueden no ser compatibles con otra rama.</span>
         {/if}
       </label>
+      <McVersion provider={nProvider} base={nBranch} bind:value={nVer} />
       {#if prov?.needsEula}
         <span class="notice small">Al crear un servidor de Minecraft aceptas el
           EULA de Minecraft (aka.ms/MinecraftEULA). ServerHub lo marca por ti al iniciar.
@@ -214,6 +228,7 @@
         {#if nBranch === CUSTOM}<input type="text" class="mono" bind:value={nCustom} placeholder="nombre de la rama" />{/if}
         <span class="hint">Usa la misma versión del mundo o una más nueva: un servidor más viejo no abre mundos de uno más nuevo.</span>
       </label>
+      <McVersion provider={nProvider} base={nBranch} bind:value={nVer} />
       {#if prov?.needsEula}
         <span class="notice small">Al importar un servidor de Minecraft aceptas el EULA de Minecraft (aka.ms/MinecraftEULA).</span>
       {/if}

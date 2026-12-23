@@ -156,7 +156,7 @@ impl GameProvider for Minecraft {
         true
     }
     fn join_hint(&self) -> &'static str {
-        "En Minecraft: Multijugador → Añadir servidor → pega la dirección. Los jugadores de Bedrock usan el puerto UDP de Geyser (solo en «Java + Bedrock»)."
+        "En Minecraft: Multijugador → Añadir servidor → pega la dirección. Los jugadores de Bedrock usan el puerto UDP de Geyser (solo en «Java + Bedrock»). Con Fabric, Forge o NeoForge, los jugadores necesitan el mismo cargador, la misma versión de Minecraft y los mismos mods."
     }
     fn steam_app_id(&self) -> Option<u32> {
         None
@@ -167,24 +167,41 @@ impl GameProvider for Minecraft {
             BranchInfo { key: "mixed".into(), label: "Java + Bedrock (Paper, Geyser y Floodgate)".into() },
             BranchInfo { key: "paper".into(), label: "Paper (plugins)".into() },
             BranchInfo { key: "snapshot".into(), label: "Vanilla (instantánea)".into() },
+            BranchInfo { key: "fabric".into(), label: "Fabric (mods)".into() },
+            BranchInfo { key: "forge".into(), label: "Forge (mods)".into() },
+            BranchInfo { key: "neoforge".into(), label: "NeoForge (mods)".into() },
         ]
     }
 
     fn program_path(&self, _install: &Installation) -> String {
-        crate::installer::find_java(17).map(|p| p.display().to_string()).unwrap_or_else(|| "java".into())
+        crate::installer::find_java_min(17).map(|p| p.display().to_string()).unwrap_or_else(|| "java".into())
     }
 
     fn build_launch(&self, inst: &ServerInstance, install: &Installation) -> Result<LaunchSpec, String> {
         let jar = install.path.join("server.jar");
-        if !jar.is_file() {
-            return Err("Falta server.jar en la instalación. Usa «Reparar instalación» en la pestaña Versión.".into());
-        }
+        let base = crate::installer::split_branch(&install.branch).0;
+        let loader_args = matches!(base, "forge" | "neoforge");
+        let args_src = if loader_args {
+            Some(crate::installer::find_loader_args(&install.path).ok_or("Falta el archivo de arranque de Forge/NeoForge. Usa «Reparar instalación» en la pestaña Versión.")?)
+        } else {
+            if !jar.is_file() {
+                return Err("Falta server.jar en la instalación. Usa «Reparar instalación» en la pestaña Versión.".into());
+            }
+            None
+        };
         let need = crate::installer::read_marker(&install.path).map(|m| m.java_major).filter(|m| *m > 0).unwrap_or(21);
-        let java = crate::installer::find_java(need)
-            .ok_or_else(|| format!("No se encontró Java {need} o superior. Usa «Reparar instalación» en la pestaña Versión para descargarlo."))?;
+        let mut notes = Vec::new();
+        let java = match crate::installer::find_java(need) {
+            Some(j) => j,
+            None => {
+                let j = crate::installer::find_java_min(need)
+                    .ok_or_else(|| format!("No se encontró Java {need}. Usa «Reparar instalación» en la pestaña Versión para descargarlo."))?;
+                notes.push(format!("[ServerHub] Aviso: no hay Java {need} exacto; se usa uno más nuevo y esta versión de Minecraft puede fallar. «Reparar instalación» descarga el adecuado."));
+                j
+            }
+        };
         let cwd = world_dir(inst);
         fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
-        let mut notes = Vec::new();
         // Aceptar el EULA es parte de crear el servidor (el diálogo lo avisa).
         let eula = cwd.join("eula.txt");
         if !fs::read_to_string(&eula).map(|t| t.contains("eula=true")).unwrap_or(false) {
@@ -220,7 +237,15 @@ impl GameProvider for Minecraft {
         args.extend(inst.extra_args.iter().filter(|a| !a.starts_with("-Xmx") && !a.starts_with("-Xms")).filter(|a| a.starts_with("-X") || a.starts_with("-D")).cloned());
         // Sirve para reconocer el proceso si ServerHub se reinicia.
         args.push(format!("-Dserverhub.server={}", inst.server_name));
-        args.extend(["-jar".into(), jar.display().to_string(), "nogui".into()]);
+        if let Some(src) = &args_src {
+            // Forge y NeoForge: sus argumentos usan rutas relativas a la instalación; se reescriben como absolutas.
+            let text = fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
+            let out = cwd.join("serverhub-launch.args");
+            fs::write(&out, crate::installer::absolutize_args(&text, &install.path)).map_err(|e| e.to_string())?;
+            args.extend([format!("@{}", out.display()), "nogui".into()]);
+        } else {
+            args.extend(["-jar".into(), jar.display().to_string(), "nogui".into()]);
+        }
         args.extend(inst.extra_args.iter().filter(|a| !a.starts_with("-X") && !a.starts_with("-D")).cloned());
         notes.push(format!("[ServerHub] Memoria: {gb} GB de {} GB", crate::memory::total_gb(total)));
         if crate::memory::over_limit(gb, total) {
