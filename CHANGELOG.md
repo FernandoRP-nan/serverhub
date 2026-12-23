@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.10.0
+- **Control desde el celular:** engranaje ⚙ → «Control desde el celular…». ServerHub sirve una página en tu red local; desde el navegador del celular ves tus servidores, cuántos jugadores hay y quién ha entrado en la sesión, y puedes encender, reiniciar y apagar.
+  - **Desactivado de fábrica.** Al activarlo se crea un código de acceso aleatorio; sin él la API no responde. «Generar un código nuevo» invalida el anterior al instante.
+  - Solo atiende a equipos de redes privadas (Wi‑Fi de casa o VPN como Tailscale), nunca a internet abierto aunque se abra el puerto en el router. Tras 5 códigos erróneos bloquea esa dirección 5 minutos.
+  - Apagar, suspender o hibernar la PC es un permiso aparte, también desactivado. Detener y reiniciar avisan 30 s a los jugadores y se pueden cancelar desde el celular.
+  - Límites: la conexión es HTTP sin cifrar (úsala en tu Wi‑Fi o por VPN); ServerHub y la PC deben estar encendidos; los nombres son los que han entrado desde que arrancó la sesión.
+
 ## 0.9.0
 - **Pestaña «Mods»** en cada servidor: ver, añadir, activar/desactivar y quitar mods y plugins sin tocar carpetas.
   - **Minecraft (Paper y «Java + Bedrock»):** plugins `.jar`; desactivar los renombra a `.jar.disabled`. Geyser y Floodgate se pueden desactivar pero no quitar.

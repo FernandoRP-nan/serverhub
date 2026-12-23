@@ -35,6 +35,14 @@ En la pestaña **Apagado** de cada servidor:
 - **Wake-on-LAN:** «Despertar» envía un paquete mágico a una PC de tu misma red (por su MAC). No funciona por internet.
 - Antes de apagar la PC se espera a que el mundo esté guardado y subido a la nube; si la subida falla, la PC no se apaga.
 
+## Control desde el celular
+
+Engranaje ⚙ → **Control desde el celular…** (desactivado de fábrica). ServerHub sirve una página en el puerto 8787 (configurable) de tu red local:
+
+- Abres el enlace que muestra la ventana (lleva el código de acceso) en el navegador del celular. Ves cada servidor, su estado, los jugadores y quién ha entrado en la sesión, y puedes **encender, reiniciar y apagar**. Detener y reiniciar avisan 30 s a los jugadores (3 s si no hay nadie) y se pueden cancelar.
+- **Seguridad:** código aleatorio de 32 caracteres exigido en cada petición, bloqueo de 5 min tras 5 códigos erróneos, y solo responde a direcciones privadas (Wi‑Fi, VPN). «Generar un código nuevo» invalida el anterior. Apagar/suspender/hibernar la PC es un permiso aparte y también viene apagado.
+- **Límites:** HTTP sin cifrar, pensado para tu Wi‑Fi de casa. Fuera de casa usa una VPN (Tailscale, WireGuard); no abras el puerto en el router. La PC y ServerHub deben estar encendidos, así que esta función no enciende una PC apagada (para eso está Wake‑on‑LAN en la pestaña Apagado, solo en la misma red).
+
 ## Cómo funciona el traspaso de anfitrión
 
 - Mientras alguien tiene el servidor encendido, es el anfitrión y el resto ve «Lo tiene prendido X».
