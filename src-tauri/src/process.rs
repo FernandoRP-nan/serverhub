@@ -158,6 +158,8 @@ struct Entry {
     /// Último recuento de jugadores leído de la consola y cuándo.
     players: Option<(u32, std::time::Instant)>,
     player_parser: Option<fn(&str) -> Option<u32>>,
+    /// Consola remota (RCON, telnet o interrupción) para los juegos sin stdin.
+    remote: Option<crate::remote_console::Remote>,
 }
 
 impl Entry {
@@ -180,6 +182,7 @@ impl Entry {
             admin_answers: 0,
             players: None,
             player_parser: None,
+            remote: None,
         }
     }
 }
@@ -202,6 +205,8 @@ pub struct StartPlan {
     pub tail_file: Option<std::path::PathBuf>,
     /// Interpreta la respuesta del comando de jugadores (None si el juego no lo permite).
     pub player_parser: Option<fn(&str) -> Option<u32>>,
+    /// Consola remota del juego (None si lee comandos por stdin).
+    pub remote: Option<crate::remote_console::Remote>,
 }
 
 #[derive(Clone)]
@@ -217,6 +222,20 @@ pub fn kill_tree(pid: i32) {
         libc::killpg(pid, libc::SIGKILL);
         libc::kill(pid, libc::SIGKILL);
     }
+}
+
+/// Interrupción (Ctrl+C): SIGINT al grupo en Unix. En Windows no hay equivalente sin consola: cierre amable.
+#[cfg(unix)]
+pub fn interrupt_tree(pid: i32) {
+    unsafe {
+        libc::killpg(pid, libc::SIGINT);
+        libc::kill(pid, libc::SIGINT);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn interrupt_tree(pid: i32) {
+    terminate_tree(pid);
 }
 
 /// Petición de cierre amable (SIGTERM al grupo en Unix; taskkill sin /F en Windows).
@@ -471,6 +490,7 @@ impl ProcessManager {
             e.admin_answers = 0;
             e.players = None;
             e.player_parser = plan.player_parser;
+            e.remote = plan.remote.clone();
             // Sesión nueva: la consola empieza limpia (el registro en disco sigue con un separador).
             e.logs.clear();
             e.log_file
@@ -834,7 +854,10 @@ impl ProcessManager {
     }
 
     pub async fn send_command(&self, id: &str, text: &str) -> Result<(), String> {
-        let (stdin, orphan) = self.with(id, |e| (e.stdin.clone(), e.orphan));
+        let (stdin, orphan, remote, pid) = self.with(id, |e| (e.stdin.clone(), e.orphan, e.remote.clone(), e.pid));
+        if let Some(r) = remote {
+            return self.send_remote(id, &r, pid, text).await;
+        }
         if orphan {
             return Err("Servidor recuperado: la consola no está disponible".into());
         }
@@ -844,6 +867,20 @@ impl ProcessManager {
             .await
             .map_err(|e| e.to_string())?;
         g.flush().await.map_err(|e| e.to_string())
+    }
+
+    /// Comando por la consola remota del juego; la respuesta se escribe en la consola de ServerHub.
+    async fn send_remote(&self, id: &str, r: &crate::remote_console::Remote, pid: Option<i32>, text: &str) -> Result<(), String> {
+        if let crate::remote_console::Remote::Interrupt = r {
+            let p = pid.ok_or("El servidor no está en marcha")?;
+            interrupt_tree(p);
+            return Ok(());
+        }
+        let out = crate::remote_console::exec(r, text).await?;
+        for l in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            self.emit_line(id, l.as_bytes(), None, &[], "");
+        }
+        Ok(())
     }
 
     /// Parada limpia: save + quit por stdin; si no termina en 60 s, se mata.
