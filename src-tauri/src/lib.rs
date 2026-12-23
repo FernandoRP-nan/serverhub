@@ -1,6 +1,7 @@
 mod autoshutdown;
 mod cloud;
 mod config;
+mod discord;
 mod commands;
 mod history;
 mod installer;
@@ -237,6 +238,9 @@ pub fn run() {
             history::delete_all_session_logs,
             history::get_log_limit,
             history::set_log_limit,
+            discord::get_discord,
+            discord::set_discord,
+            discord::test_discord,
         ])
         .build(tauri::generate_context!())
         .expect("error al construir ServerHub")

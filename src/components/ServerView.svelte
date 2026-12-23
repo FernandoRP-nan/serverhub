@@ -9,13 +9,14 @@
   import FriendsTab from "./FriendsTab.svelte";
   import JoinCard from "./JoinCard.svelte";
   import ShutdownTab from "./ShutdownTab.svelte";
+  import DiscordTab from "./DiscordTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
   import ModsTab from "./ModsTab.svelte";
 
   let { inst }: { inst: InstanceInfo } = $props();
-  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods";
+  type Tab = "console" | "server" | "world" | "version" | "friends" | "shutdown" | "history" | "mods" | "discord";
   let tab = $state<Tab>("console");
-  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"], ["history", "Historial"]]
+  const tabs: [Tab, string][] = [["console", "Consola"], ["server", "Servidor"], ["world", "Mundo"], ["mods", "Mods"], ["version", "Versión"], ["friends", "Amigos"], ["shutdown", "Apagado"], ["discord", "Discord"], ["history", "Historial"]]
   const goTab = (k: Tab) => { if (k !== tab && canLeave()) tab = k; };;
 
   const active = $derived(isActive(inst.status));
@@ -170,6 +171,7 @@
       {:else if tab === "world"}<ConfigEditor {inst} docId="world" />
       {:else if tab === "friends"}<FriendsTab {inst} />
       {:else if tab === "shutdown"}<ShutdownTab {inst} />
+      {:else if tab === "discord"}<DiscordTab {inst} />
       {:else if tab === "history"}<HistoryTab {inst} />
       {:else if tab === "mods"}<ModsTab {inst} />
       {:else}<VersionTab {inst} />{/if}

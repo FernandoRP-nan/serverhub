@@ -288,3 +288,5 @@ export interface ModsView {
   kind: "files" | "ids" | "none"; note: string; folder: string | null; ext: string; canToggle: boolean;
   groups: ModGroup[]; items: ModItem[];
 }
+
+export interface DiscordView { hasWebhook: boolean; hint: string; onOpen: boolean; onClose: boolean; onCrash: boolean }
