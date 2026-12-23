@@ -209,8 +209,8 @@
   .msg { min-width: 0; } .banner pre { margin: 6px 0 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; color: var(--dim); max-height: 110px; overflow: auto; }
   .banner button { flex: none; }
   .banner.info { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); }
-  nav { display: flex; gap: 2px; padding: 0 22px; border-bottom: 1px solid var(--line); }
-  .tab { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 14px; color: var(--dim); }
+  nav { display: flex; gap: 2px; padding: 0 22px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; flex: none; }
+  .tab { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 14px; color: var(--dim); white-space: nowrap; flex: none; }
   .tab:hover:not(:disabled) { background: transparent; color: var(--text); }
   .tab.on { color: var(--text); border-bottom-color: var(--accent); }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }

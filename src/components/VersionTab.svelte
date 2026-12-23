@@ -28,6 +28,10 @@
   const target = $derived((pick === CUSTOM ? custom.trim() : pick + (ver ? `:${ver}` : "")) || inst.branch);
   $effect(() => { pick; untrack(() => { if (pick !== instBase) ver = ""; }); });
   const branchChanged = $derived(target !== inst.branch);
+  /** Nombre legible del destino («Fabric (mods) · 1.21.4») en vez de la clave interna. */
+  const targetLabel = $derived(
+    pick === CUSTOM ? target : (prov?.branches.find((b) => b.key === pick)?.label ?? pick) + (ver ? ` · ${ver}` : ""),
+  );
 
   $effect(() => {
     if (prov && !prov.branches.some((b) => b.key === instBase) && pick === instBase) {
@@ -129,7 +133,7 @@
     <McVersion provider={inst.provider} base={pick} bind:value={ver} disabled={locked || updating} />
     <label class="row small"><input type="checkbox" bind:checked={ack} /> Entiendo que mis mundos podrían dejar de funcionar</label>
     <div class="row">
-      <button class="danger" disabled={!branchChanged || !ack || locked || updating} onclick={changeBranch}>Cambiar a «{target}»</button>
+      <button class="danger" disabled={!branchChanged || !ack || locked || updating} onclick={changeBranch}>Cambiar a «{targetLabel}»</button>
       <span class="hint">Se descargará la rama nueva al iniciar o con «Actualizar ahora».</span>
     </div>
   </div>

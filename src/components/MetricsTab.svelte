@@ -87,7 +87,7 @@
 </div>
 
 <style>
-  .wrap { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; }
+  .wrap { display: flex; flex-direction: column; gap: 12px; padding: 14px 22px; overflow: auto; }
   .dim { color: var(--dim); margin: 0; }
   .small { font-size: 12px; }
   .alert { border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); border-radius: 8px; padding: 10px 12px; }
