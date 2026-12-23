@@ -444,7 +444,7 @@ mod tests {
         fs::write(&src, b"x").unwrap();
         let dir = t.path().join("plugins");
         let l = lay(&dir, "jar", false);
-        assert_eq!(add_files(&l, &[src.clone()]).unwrap(), 1);
+        assert_eq!(add_files(&l, std::slice::from_ref(&src)).unwrap(), 1);
         assert_eq!(listing(&l), vec![("Essentials.jar".to_string(), true)]);
         set_enabled(&l, "Essentials.jar", false).unwrap();
         assert_eq!(listing(&l), vec![("Essentials.jar.disabled".to_string(), false)]);
