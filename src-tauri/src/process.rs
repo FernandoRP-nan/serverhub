@@ -428,6 +428,11 @@ impl ProcessManager {
         self.with(id, |e| e.players.filter(|(_, t)| t.elapsed() <= max_age).map(|(n, _)| n))
     }
 
+    /// PID del proceso principal del servidor, si está en marcha.
+    pub fn pid(&self, id: &str) -> Option<i32> {
+        self.with(id, |e| e.pid)
+    }
+
     pub fn any_running(&self) -> bool {
         self.inner.lock().unwrap().values().any(|e| e.status.is_active())
     }

@@ -1,7 +1,11 @@
 # Cambios
 
-## 0.11.0
+## 0.12.0
 - **Avisos en Discord:** nueva pestaña «Discord» en cada servidor. Pega un webhook de tu canal y ServerHub publica un mensaje cuando el servidor **abre** (con la dirección para entrar: túnel de playit o IP pública y puerto), **cierra** o **se cae** (con el motivo). Cada aviso se activa por separado y hay un botón «Enviar prueba». El webhook se guarda solo en esta PC y la interfaz nunca lo muestra completo.
+
+## 0.11.0
+- **Pestaña «Rendimiento»** en cada servidor: gráficas de procesador, memoria y jugadores de la última hora, medidas cada 5 segundos mientras el servidor está en marcha.
+- **Alerta de servidor lento:** si el procesador pasa del 90 % o la memoria del equipo del 92 % durante un minuto seguido, ServerHub avisa con una notificación y un mensaje en la pestaña, con consejos para arreglarlo.
 
 ## 0.10.0
 - **Minecraft: Fabric, Forge y NeoForge** como nuevos tipos de servidor, con su carpeta `mods/` gestionada desde la pestaña «Mods». Fabric: versiones estables de Minecraft. Forge: desde 1.17.1. NeoForge: desde 1.20.2. Forge y NeoForge se instalan con su instalador oficial (descarga Minecraft y bibliotecas; tarda unos minutos).
